@@ -126,7 +126,7 @@ export default function App() {
         } else {
           update(job.id, { status: 'processing' })
           const r = await api<{ image?: string }>('/api/google/image', gk, { method: 'POST', body: JSON.stringify({ model: model.googleModel, prompt: body.prompt, aspect: body.aspect, tier: body.tier, refImages: body.refImages }) })
-          if (!r.image) throw new Error('Google returned the image in a format Clipeeze cannot show yet.')
+          if (!r.image) throw new Error('Google returned the image in a format Clipeazy cannot show yet.')
           update(job.id, { status: 'success', outputs: [{ url: await putMedia(job.id, r.image), cost: null }] })
         }
       } else if (model.provider === 'pollinations') {
@@ -159,7 +159,7 @@ export default function App() {
   return (
     <div className="app">
       <header className="top">
-        <div className="brand" onClick={() => setTab('video')}><Logo /> <span>clipeeze</span></div>
+        <div className="brand" onClick={() => setTab('video')}><img src="/brand/clipeazy-logo-dark.svg" alt="Clipeazy" height={28} /></div>
         <nav className="tabs">
           {(['video', 'image', 'design', 'library'] as Tab[]).map(t => (
             <button key={t} className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>{t === 'video' ? 'Video' : t === 'image' ? 'Image' : t === 'design' ? 'Design' : 'Library'}</button>
@@ -232,9 +232,6 @@ function AccountMenu({ user, onLogout }: { user: User; onLogout: () => void }) {
   )
 }
 
-function Logo() {
-  return <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#ff7a45" /><stop offset=".5" stopColor="#ff3d8b" /><stop offset="1" stopColor="#a855f7" /></linearGradient></defs><rect x="1" y="1" width="22" height="22" rx="7" fill="url(#lg)" /><path d="M10 7.8l6.2 4.2-6.2 4.2z" fill="#fff" /></svg>
-}
 
 function Hero({ kind, hasKey, onKey, onFree, models }: { kind: Kind; hasKey: boolean; onKey: () => void; onFree: () => void; models: Model[] }) {
   const picks = models.filter(m => m.kind === kind && m.provider === 'runware').slice(0, 5)
@@ -583,8 +580,8 @@ function KeyModal({ current, signedIn, onClose, onSave }: { current: Keys; signe
         {!signedIn && <label className="check"><input type="checkbox" checked={remember} onChange={e => setRemember(e.target.checked)} /> Remember on this device</label>}
         {msg && <p className="err-line">{msg}</p>}
         <div className="privacy"><Lock /><span>{signedIn
-          ? 'Your keys are saved encrypted to your Clipeeze account, so they follow you to any device you sign in on. They are only used to call the provider for your own requests. You pay providers directly — Clipeeze adds no fees.'
-          : 'Keys stay in this browser. Clipeeze passes them to the provider for each request and never stores or logs them. Sign in with Google to keep them on every device. You pay providers directly — Clipeeze adds no fees.'}</span></div>
+          ? 'Your keys are saved encrypted to your Clipeazy account, so they follow you to any device you sign in on. They are only used to call the provider for your own requests. You pay providers directly — Clipeazy adds no fees.'
+          : 'Keys stay in this browser. Clipeazy passes them to the provider for each request and never stores or logs them. Sign in with Google to keep them on every device. You pay providers directly — Clipeazy adds no fees.'}</span></div>
         <div className="modal-actions">
           {(current.runware || current.cfToken || current.google || current.anthropic) && <button className="ghost" onClick={() => onSave({ runware: '', cfToken: '', cfAccount: '', google: '', anthropic: '' }, false)}>Remove all keys</button>}
           <span className="spacer" />

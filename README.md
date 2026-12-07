@@ -1,4 +1,4 @@
-# Clipeeze
+# Clipeazy
 
 AI video and image studio that costs as little as possible.
 
@@ -10,7 +10,7 @@ Live: https://clipeeze-production.up.railway.app
 |---|---|---|
 | **Free Flash** (Pollinations) | Free | Nothing. Small watermark, about one image per 45 s, max 768 px |
 | **FLUX Schnell Free** (Cloudflare Workers AI) | Free daily allowance (10,000 neurons/day) | A free Cloudflare account ID + Workers AI API token |
-| **My Mac** (Draw Things) | Free, unlimited | Clipeeze running on your Mac (see below) |
+| **My Mac** (Draw Things) | Free, unlimited | Clipeazy running on your Mac (see below) |
 | **Budget models** (Runware) | P-Image ~$0.003–0.004/image, P-Video from $0.005/s, Seedance 1.0 Pro Fast ~$0.01/s | Runware API key ($2 free credit with a business email) |
 | **Google AI** (Google AI Studio key) | Billed by Google at Google's prices | Gemini API key with billing on: Nano Banana 2.1 / 2 / Lite / Pro / original, Gemini Omni 1.1 Flash video |
 | **Premium models** (Runware) | Seedance 2.5, Veo 3.1, Kling, Nano Banana… at API prices | Runware API key |
@@ -39,7 +39,7 @@ Follow-up messages revise the design. The server needs Chromium and ffmpeg (inst
    e.g. FLUX.1 [schnell] or Z-Image Turbo.
 2. In Draw Things settings, turn on the **HTTP API server** (port 7860).
 3. Install Node.js LTS from nodejs.org.
-4. Double-click `start-on-mac.command` in this folder. Clipeeze opens at
+4. Double-click `start-on-mac.command` in this folder. Clipeazy opens at
    http://localhost:3000 with a **My Mac (Draw Things)** model that costs nothing.
 
 ## Run / develop

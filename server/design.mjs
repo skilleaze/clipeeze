@@ -31,7 +31,7 @@ export async function callClaude(key, model, system, messages, maxTokens = 16000
 }
 
 function systemPrompt(kind, w, h, seconds, assetCount) {
-  const common = `You are a world-class graphic and motion designer working inside Clipeeze, an AI creative studio.
+  const common = `You are a world-class graphic and motion designer working inside Clipeazy, an AI creative studio.
 You design by writing ONE complete, self-contained HTML document that will be rendered by headless Chrome at exactly ${w}×${h} pixels.
 Rules:
 - html and body must be exactly ${w}px × ${h}px with margin 0 and overflow hidden. Lay everything out in absolute pixels for that canvas.

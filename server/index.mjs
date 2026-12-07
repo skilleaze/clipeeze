@@ -1,4 +1,4 @@
-// Clipeeze server: serves the studio and relays requests to Runware with the
+// Clipeazy server: serves the studio and relays requests to Runware with the
 // visitor's own API key. Keys are read from a request header, used for that one
 // upstream call and never stored or logged.
 import express from "express";
@@ -190,9 +190,9 @@ app.post("/api/free/cloudflare", limit(20, 60_000), express.json({ limit: "16kb"
 });
 
 // Local engine: Draw Things (or any A1111-compatible server) on the same Mac.
-// Only enabled when Clipeeze itself runs on that Mac with DRAWTHINGS_URL set.
+// Only enabled when Clipeazy itself runs on that Mac with DRAWTHINGS_URL set.
 app.post("/api/free/local", limit(30, 60_000), express.json({ limit: "16kb" }), async (req, res) => {
-  if (!LOCAL_URL) return res.status(404).json({ error: "Local generation is only available when Clipeeze runs on your own computer." });
+  if (!LOCAL_URL) return res.status(404).json({ error: "Local generation is only available when Clipeazy runs on your own computer." });
   const prompt = typeof req.body?.prompt === "string" ? req.body.prompt.trim().slice(0, 4000) : "";
   const [width, height] = FREE_SIZES[req.body?.aspect] || FREE_SIZES["1:1"];
   if (!prompt) return res.status(400).json({ error: "Describe the image you want." });
@@ -224,4 +224,4 @@ if (existsSync(dist)) {
 }
 
 const port = Number(process.env.PORT) || 3000;
-app.listen(port, process.env.HOST || "0.0.0.0", () => console.log(`Clipeeze listening on ${port}`));
+app.listen(port, process.env.HOST || "0.0.0.0", () => console.log(`Clipeazy listening on ${port}`));

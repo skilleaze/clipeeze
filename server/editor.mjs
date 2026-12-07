@@ -52,7 +52,7 @@ async function frames(clip, n) {
   return shots;
 }
 
-const SYSTEM = `You are an expert short-form video editor inside Clipeeze. You receive one or more uploaded clips (as sampled frames with timestamps) and an instruction.
+const SYSTEM = `You are an expert short-form video editor inside Clipeazy. You receive one or more uploaded clips (as sampled frames with timestamps) and an instruction.
 Return ONLY a JSON object (no prose, no code fence) with this shape:
 {
  "summary": "one sentence describing the edit",
