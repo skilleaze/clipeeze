@@ -144,7 +144,12 @@ export async function pollinations(prompt: string, aspect: string | null, key: s
   const url = `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt)}?width=${w}&height=${h}&seed=${seed}`
   const ctrl = new AbortController(); const t = setTimeout(() => ctrl.abort(), 180_000)
   try {
-    const r = await fetch(url, { signal: ctrl.signal })
+    let r = await fetch(url, { signal: ctrl.signal })
+    for (const pause of [15_000, 30_000]) {
+      if (r.status !== 429 && r.status !== 503) break
+      await new Promise(res => setTimeout(res, pause))
+      r = await fetch(url, { signal: ctrl.signal })
+    }
     if (r.status === 429 || r.status === 503) throw new Error('The free service is busy right now. Wait a minute and try again — or use FLUX Schnell Free.')
     if (!r.ok || !(r.headers.get('content-type') || '').startsWith('image/')) throw new Error('The free service could not make this image. Try again or reword the prompt.')
     const blob = await r.blob()
