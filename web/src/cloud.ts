@@ -42,7 +42,7 @@ async function authed(path: string, init: RequestInit = {}) {
 export async function loadVault(): Promise<Keys | null> {
   const r = await authed('/api/account/vault')
   const b = await r.json()
-  return b.keys ? { runware: '', cfToken: '', cfAccount: '', google: '', ...b.keys } : null
+  return b.keys ? { runware: '', cfToken: '', cfAccount: '', google: '', anthropic: '', ...b.keys } : null
 }
 export async function saveVault(keys: Keys) {
   await authed('/api/account/vault', { method: 'PUT', body: JSON.stringify({ keys }) })

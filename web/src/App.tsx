@@ -3,8 +3,9 @@ import { allModels, api, deleteMedia, putBlob, estimate, fileToDataUri, fixSetti
 import type { Job, Keys, Kind, Model, ModeKey, Settings } from './lib'
 import { currentUser, deleteFromLibrary, initCloud, loadLibrary, loadVault, onAuth, saveToLibrary, saveVault, signInWithGoogle, signOut, signedUrl } from './cloud'
 import type { User } from '@supabase/supabase-js'
+import Design from './Design'
 
-type Tab = Kind | 'library'
+type Tab = Kind | 'design' | 'library'
 type Plan = 'all' | 'google'
 const ASPECT_ICON: Record<string, [number, number]> = { '16:9': [22, 12.4], '9:16': [12.4, 22], '1:1': [16, 16], '4:3': [20, 15], '3:4': [15, 20], '21:9': [24, 10.3], '3:2': [21, 14], '2:3': [14, 21], '4:5': [16, 20], '5:4': [20, 16] }
 
@@ -46,7 +47,7 @@ export default function App() {
         const vault = await loadVault()
         const local = keyStore.get()
         if (vault && Object.values(vault).some(Boolean)) {
-          const merged = { runware: vault.runware || local.runware, cfToken: vault.cfToken || local.cfToken, cfAccount: vault.cfAccount || local.cfAccount, google: vault.google || local.google }
+          const merged = { runware: vault.runware || local.runware, cfToken: vault.cfToken || local.cfToken, cfAccount: vault.cfAccount || local.cfAccount, google: vault.google || local.google, anthropic: vault.anthropic || local.anthropic }
           if (!cancelled) { keyStore.set(merged, true); setKeys(merged) }
           if (JSON.stringify(merged) !== JSON.stringify(vault)) await saveVault(merged)
         } else if (Object.values(local).some(Boolean)) await saveVault(local)
@@ -145,28 +146,28 @@ export default function App() {
   const remove = (j: Job) => { j.outputs.forEach(o => deleteMedia(o.url)); if (j.saved) deleteFromLibrary(j).catch(() => {}); setJobs(js => js.filter(x => x.id !== j.id)) }
   const logout = async () => {
     await signOut()
-    keyStore.set({ runware: '', cfToken: '', cfAccount: '', google: '' }, false)
+    keyStore.set({ runware: '', cfToken: '', cfAccount: '', google: '', anthropic: '' }, false)
     setKeys(keyStore.get())
     setJobs(js => js.filter(j => !j.saved))
   }
-  const visible = tab === 'library' ? jobs : jobs.filter(j => j.kind === tab)
+  const visible = tab === 'library' ? jobs : jobs.filter(j => j.kind === tab && j.provider !== 'claude')
   const spent = jobs.reduce((s, j) => s + j.outputs.reduce((a, o) => a + (o.cost ?? 0), 0), 0)
-  const freeCount = jobs.filter(j => j.status === 'success' && j.provider && j.provider !== 'runware' && j.provider !== 'google').length
-  const anyKey = !!(keys.runware || keys.cfToken || keys.google)
+  const freeCount = jobs.filter(j => j.status === 'success' && j.provider && !['runware', 'google', 'claude'].includes(j.provider)).length
+  const anyKey = !!(keys.runware || keys.cfToken || keys.google || keys.anthropic)
 
   return (
     <div className="app">
       <header className="top">
         <div className="brand" onClick={() => setTab('video')}><Logo /> <span>clipeeze</span></div>
         <nav className="tabs">
-          {(['video', 'image', 'library'] as Tab[]).map(t => (
-            <button key={t} className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>{t === 'video' ? 'Video' : t === 'image' ? 'Image' : 'Library'}</button>
+          {(['video', 'image', 'design', 'library'] as Tab[]).map(t => (
+            <button key={t} className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>{t === 'video' ? 'Video' : t === 'image' ? 'Image' : t === 'design' ? 'Design' : 'Library'}</button>
           ))}
         </nav>
-        <div className="plan" role="radiogroup" aria-label="Model plan">
+        {tab !== 'design' && <div className="plan" role="radiogroup" aria-label="Model plan">
           <button role="radio" aria-checked={plan === 'all'} className={plan === 'all' ? 'on' : ''} onClick={() => setPlan('all')}>All models</button>
           <button role="radio" aria-checked={plan === 'google'} className={plan === 'google' ? 'on google' : ''} onClick={() => setPlan('google')}>Google AI</button>
-        </div>
+        </div>}
         <div className="top-right">
           {(spent > 0 || freeCount > 0) && <span className="spent" title="Provider costs of generations on this device">Spent {spent > 0 ? fmtCost(spent) : '$0'}{freeCount ? ` · ${freeCount} free` : ''}</span>}
           <button className={`keybtn ${anyKey ? 'ok' : ''}`} onClick={() => setShowKey(true)}><span className="dot" />{anyKey ? 'Keys' : 'Connect keys'}</button>
@@ -175,6 +176,7 @@ export default function App() {
       </header>
 
       {syncNote && <div className="note" onClick={() => setSyncNote('')}>{syncNote} <span>✕</span></div>}
+      {tab === 'design' ? <main className="design-wrap"><Design keys={keys} onNeedKey={() => setShowKey(true)} onSaved={j => setJobs(js => [j, ...js])} /></main> :
       <main className="feed-wrap">
         {visible.length === 0 ? <Hero kind={tab === 'image' ? 'image' : 'video'} plan={plan} hasKey={plan === 'google' ? !!keys.google : anyKey} onKey={() => setShowKey(true)} onFree={() => { setPlan('all'); setTab('image') }} models={models} /> : (
           <div className="feed">
@@ -192,9 +194,9 @@ export default function App() {
               }} />)}
           </div>
         )}
-      </main>
+      </main>}
 
-      {tab !== 'library' && models.some(m => m.kind === tab) && <Composer kind={tab} key={`${tab}-${plan}`} plan={plan} models={models.filter(m => m.kind === tab)} keys={keys} onSubmit={submit}
+      {(tab === 'video' || tab === 'image') && models.some(m => m.kind === tab) && <Composer kind={tab} key={`${tab}-${plan}`} plan={plan} models={models.filter(m => m.kind === tab)} keys={keys} onSubmit={submit}
         handoff={tab === 'video' ? handoff : null} clearHandoff={() => setHandoff(null)} />}
       {showKey && <KeyModal current={keys} signedIn={!!user} onClose={() => setShowKey(false)} onSave={(k, remember) => {
         keyStore.set(k, remember || !!user); setKeys(k); setShowKey(false)
@@ -297,7 +299,7 @@ function Card({ job, onOpen, onRemove, onAnimate }: { job: Job; onOpen: () => vo
         <div className="row">
           <span className="tag">{job.modelName}</span>
           {[job.aspect, job.tier, job.duration ? `${job.duration}s` : null].filter(Boolean).map(t => <span key={t} className="tag dim">{t}</span>)}
-          {job.status === 'success' && (job.provider === 'google' ? <span className="tag dim">Billed by Google</span> : <span className={`tag ${cost > 0 ? 'cost' : 'free'}`}>{cost > 0 ? fmtCost(cost) : 'Free'}</span>)}
+          {job.status === 'success' && (job.provider === 'claude' ? <span className="tag dim">Made with Claude</span> : job.provider === 'google' ? <span className="tag dim">Billed by Google</span> : <span className={`tag ${cost > 0 ? 'cost' : 'free'}`}>{cost > 0 ? fmtCost(cost) : 'Free'}</span>)}
           <span className="spacer" />
           {out && src && job.kind === 'image' && <button className="ic" title="Animate this image" onClick={() => onAnimate(out.url)}>▶ Animate</button>}
           {src && <a className="ic" href={src} target="_blank" rel="noreferrer" download={`clipeeze-${job.id.slice(0, 8)}`}>↓</a>}
@@ -495,14 +497,20 @@ function ModelPicker({ models, current, onPick, onClose }: { models: Model[]; cu
 
 function KeyModal({ current, signedIn, onClose, onSave }: { current: Keys; signedIn: boolean; onClose: () => void; onSave: (k: Keys, remember: boolean) => void }) {
   const [k, setK] = useState<Keys>(current)
-  const [remember, setRemember] = useState(current.runware || current.cfToken || current.google ? keyStore.remembered() : true)
+  const [remember, setRemember] = useState(current.runware || current.cfToken || current.google || current.anthropic ? keyStore.remembered() : true)
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState('')
   const save = async () => {
-    const next = { runware: k.runware.trim(), cfToken: k.cfToken.trim(), cfAccount: k.cfAccount.trim(), google: k.google.trim() }
+    const next = { runware: k.runware.trim(), cfToken: k.cfToken.trim(), cfAccount: k.cfAccount.trim(), google: k.google.trim(), anthropic: (k.anthropic || '').trim() }
     setMsg('')
     if ((next.cfToken && !next.cfAccount) || (!next.cfToken && next.cfAccount)) { setMsg('Cloudflare needs both the account ID and the API token.'); return }
     if (next.cfAccount && !/^[a-f0-9]{32}$/i.test(next.cfAccount)) { setMsg('That Cloudflare account ID should be 32 letters/numbers (find it on your Cloudflare dashboard).'); return }
+    if (next.anthropic && next.anthropic !== current.anthropic) {
+      setBusy(true)
+      try { await api('/api/design/key/check', { 'x-anthropic-key': next.anthropic }, { method: 'POST', body: '{}' }) }
+      catch (e) { setBusy(false); setMsg((e as Error).message); return }
+      setBusy(false)
+    }
     if (next.google && next.google !== current.google) {
       setBusy(true)
       try { await api('/api/google/key/check', { 'x-goog-key': next.google }, { method: 'POST', body: '{}' }) }
@@ -554,13 +562,22 @@ function KeyModal({ current, signedIn, onClose, onSave }: { current: Keys; signe
           <input className="keyinput" type="password" autoComplete="off" spellCheck={false} placeholder="Google AI Studio (Gemini) API key" value={k.google} onChange={e => setK({ ...k, google: e.target.value })} />
         </section>
 
+        <section className="keysec">
+          <h4>Anthropic (Claude) <span className="pill">Design: posters, motion graphics, video editing</span></h4>
+          <ol className="steps">
+            <li>Open <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noreferrer">console.anthropic.com → API keys</a> and click <b>Create Key</b>.</li>
+            <li>Add a little credit under Billing. A poster or animation usually costs a few cents.</li>
+          </ol>
+          <input className="keyinput" type="password" autoComplete="off" spellCheck={false} placeholder="Anthropic API key (sk-ant-…)" value={k.anthropic || ''} onChange={e => setK({ ...k, anthropic: e.target.value })} />
+        </section>
+
         {!signedIn && <label className="check"><input type="checkbox" checked={remember} onChange={e => setRemember(e.target.checked)} /> Remember on this device</label>}
         {msg && <p className="err-line">{msg}</p>}
         <div className="privacy">{signedIn
           ? '🔒 Your keys are saved encrypted to your Clipeeze account, so they follow you to any device you sign in on. They are only used to call the provider for your own requests. You pay providers directly — Clipeeze adds no fees.'
           : '🔒 Keys stay in this browser. Clipeeze passes them to the provider for each request and never stores or logs them. Sign in with Google to keep them on every device. You pay providers directly — Clipeeze adds no fees.'}</div>
         <div className="modal-actions">
-          {(current.runware || current.cfToken || current.google) && <button className="ghost" onClick={() => onSave({ runware: '', cfToken: '', cfAccount: '', google: '' }, false)}>Remove all keys</button>}
+          {(current.runware || current.cfToken || current.google || current.anthropic) && <button className="ghost" onClick={() => onSave({ runware: '', cfToken: '', cfAccount: '', google: '', anthropic: '' }, false)}>Remove all keys</button>}
           <span className="spacer" />
           <button className="generate" onClick={save} disabled={busy}>{busy ? 'Checking…' : 'Save'}</button>
         </div>

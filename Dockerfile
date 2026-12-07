@@ -6,8 +6,11 @@ COPY web/ ./
 RUN npm run build
 
 FROM node:22-alpine
+RUN apk add --no-cache chromium ffmpeg font-dejavu font-noto font-noto-arabic font-noto-emoji fontconfig \
+    && fc-cache -f
 WORKDIR /app
 ENV NODE_ENV=production
+ENV CHROMIUM_PATH=/usr/bin/chromium-browser
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
 COPY server/ ./server/

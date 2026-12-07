@@ -24,6 +24,15 @@ Free models sit in the main model list (use the **Free** filter); the **Google A
 Money-saving features: Free/Budget/Premium filters, "Cheapest first" sorting,
 Draft mode (P-Video, P-Video 2, Seedance 2.5), and "Animate" to turn a free image into a video.
 
+## Design tab (Claude)
+
+With an Anthropic API key, the **Design** tab offers:
+- **Poster & graphics**: Claude writes the design as HTML; the server renders a sharp PNG (4:5, 1:1, 9:16, 16:9, 3:4, A4).
+- **Motion graphics**: CSS/Web-Animations scenes rendered frame-by-frame to MP4 (5–20 s).
+- **Edit my video**: upload up to 8 clips; Claude reviews sampled frames and writes an edit plan
+  (cuts, order, speed, aspect with crop or blurred background, titles, logo, fades), rendered with ffmpeg.
+Follow-up messages revise the design. The server needs Chromium and ffmpeg (installed in the Dockerfile).
+
 ## Free local images on your Mac
 
 1. Install **Draw Things** (free, Mac App Store) and download a model inside it,

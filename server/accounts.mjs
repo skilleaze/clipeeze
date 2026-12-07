@@ -34,7 +34,7 @@ const rest = (user, path, init = {}) => fetch(`${SB_URL}/rest/v1/${path}`, {
   ...init, headers: { apikey: SB_KEY, Authorization: `Bearer ${user.token}`, "Content-Type": "application/json", ...(init.headers || {}) },
 });
 
-const KEY_FIELDS = ["runware", "cfToken", "cfAccount", "google"];
+const KEY_FIELDS = ["runware", "cfToken", "cfAccount", "google", "anthropic"];
 const MEDIA_HOSTS = [/(^|\.)runware\.ai$/i, /^image\.pollinations\.ai$/i];
 
 export function accountRoutes(limit) {

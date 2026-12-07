@@ -1,7 +1,7 @@
 import catalogJson from './data/catalog.json'
 
 export type Kind = 'video' | 'image'
-export type Provider = 'runware' | 'pollinations' | 'cloudflare' | 'local' | 'google'
+export type Provider = 'runware' | 'pollinations' | 'cloudflare' | 'local' | 'google' | 'claude'
 export type ModeKey = 'text' | 'start' | 'startEnd' | 'ref'
 export interface ModeOptions { aspects: string[]; tiers: string[]; durations: number[]; combos: string[] }
 export interface Rate { amount: number; label: string }
@@ -98,11 +98,11 @@ export interface Job {
 }
 
 // ---- keys (kept in this browser only) ----
-const K = { runware: 'clipeeze.runwareKey', cfToken: 'clipeeze.cfToken', cfAccount: 'clipeeze.cfAccount', google: 'clipeeze.googleKey' }
-export interface Keys { runware: string; cfToken: string; cfAccount: string; google: string }
+const K = { runware: 'clipeeze.runwareKey', cfToken: 'clipeeze.cfToken', cfAccount: 'clipeeze.cfAccount', google: 'clipeeze.googleKey', anthropic: 'clipeeze.anthropicKey' }
+export interface Keys { runware: string; cfToken: string; cfAccount: string; google: string; anthropic: string }
 const read = (k: string) => localStorage.getItem(k) || sessionStorage.getItem(k) || ''
 export const keyStore = {
-  get: (): Keys => ({ runware: read(K.runware), cfToken: read(K.cfToken), cfAccount: read(K.cfAccount), google: read(K.google) }),
+  get: (): Keys => ({ runware: read(K.runware), cfToken: read(K.cfToken), cfAccount: read(K.cfAccount), google: read(K.google), anthropic: read(K.anthropic) }),
   set: (keys: Keys, remember: boolean) => {
     for (const [name, storageKey] of Object.entries(K)) {
       localStorage.removeItem(storageKey); sessionStorage.removeItem(storageKey)
@@ -184,14 +184,14 @@ export async function pollinations(prompt: string, aspect: string | null, key: s
   } finally { clearTimeout(t) }
 }
 
-export async function fileToDataUri(file: File): Promise<string> {
+export async function fileToDataUri(file: File, keepTransparency = false): Promise<string> {
   const bmp = await createImageBitmap(file)
-  if (Math.min(bmp.width, bmp.height) < 300) throw new Error('Image is too small — use at least 300px on each side.')
+  if (!keepTransparency && Math.min(bmp.width, bmp.height) < 300) throw new Error('Image is too small — use at least 300px on each side.')
   const scale = Math.min(1, 2048 / Math.max(bmp.width, bmp.height))
   const canvas = document.createElement('canvas')
   canvas.width = Math.round(bmp.width * scale); canvas.height = Math.round(bmp.height * scale)
   canvas.getContext('2d')!.drawImage(bmp, 0, 0, canvas.width, canvas.height)
-  return canvas.toDataURL('image/jpeg', 0.9)
+  return keepTransparency ? canvas.toDataURL('image/png') : canvas.toDataURL('image/jpeg', 0.9)
 }
 
 export async function api<T>(path: string, headers: Record<string, string>, init?: RequestInit): Promise<T> {

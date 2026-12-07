@@ -1,0 +1,10 @@
+<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:#0b0b10}</style></head><body><script>
+// Sandboxed preview for Claude-written designs. Receives HTML from the Clipeeze app and shows it.
+window.addEventListener('message', function (e) {
+  var d = e.data || {};
+  if (d.type !== 'clipeeze-design' || typeof d.html !== 'string') return;
+  var html = d.html.replace(/\{\{ASSET_(\d+)\}\}/g, function (_, n) { return (d.assets || [])[Number(n) - 1] || ''; });
+  document.open(); document.write(html); document.close();
+});
+parent.postMessage({ type: 'clipeeze-frame-ready' }, '*');
+</script></body></html>

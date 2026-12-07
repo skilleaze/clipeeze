@@ -9,6 +9,9 @@ import path from "node:path";
 import { buildTask } from "./resolver.mjs";
 import { googleRoutes } from "./google.mjs";
 import { accountRoutes, publicConfig } from "./accounts.mjs";
+import { designRoutes } from "./design.mjs";
+import { editorRoutes } from "./editor.mjs";
+import { renderAvailable } from "./render.mjs";
 
 const RUNWARE = "https://api.runware.ai/v1";
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -21,9 +24,11 @@ app.use((req, res, next) => {
   res.set({
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
-    "X-Frame-Options": "DENY",
+    "X-Frame-Options": req.path === "/design-frame.html" ? "SAMEORIGIN" : "DENY",
     "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
-    "Content-Security-Policy": "default-src 'self'; img-src 'self' data: blob: https:; media-src 'self' blob: https:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; connect-src 'self' data: blob: https://image.pollinations.ai https://*.supabase.co wss://*.supabase.co; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+    "Content-Security-Policy": req.path === "/design-frame.html"
+      ? "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com data:; img-src data: blob:; media-src data: blob:; frame-ancestors 'self'"
+      : "default-src 'self'; frame-src 'self'; img-src 'self' data: blob: https:; media-src 'self' blob: https:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; connect-src 'self' data: blob: https://image.pollinations.ai https://*.supabase.co wss://*.supabase.co; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
   });
   next();
 });
@@ -154,7 +159,7 @@ app.get("/api/task/:id", limit(240, 60_000), async (req, res) => {
 const FREE_SIZES = { "1:1": [1024, 1024], "16:9": [1344, 768], "9:16": [768, 1344], "4:3": [1152, 864], "3:4": [864, 1152] };
 const LOCAL_URL = (process.env.DRAWTHINGS_URL || "").replace(/\/+$/, "");
 
-app.get("/api/config", (_req, res) => res.json({ local: !!LOCAL_URL, ...publicConfig() }));
+app.get("/api/config", (_req, res) => res.json({ local: !!LOCAL_URL, design: renderAvailable, ...publicConfig() }));
 
 // Cloudflare Workers AI: every Cloudflare account gets a free daily allowance.
 // The visitor's own account ID + token are used per request and never stored.
@@ -207,6 +212,8 @@ app.post("/api/free/local", limit(30, 60_000), express.json({ limit: "16kb" }), 
 
 app.use("/api/google", googleRoutes(limit));
 app.use("/api/account", accountRoutes(limit));
+app.use("/api/design", designRoutes(limit));
+app.use("/api/edit", editorRoutes(limit));
 
 app.use("/api", (_req, res) => res.status(404).json({ error: "Not found" }));
 
