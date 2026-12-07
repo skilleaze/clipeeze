@@ -18,6 +18,8 @@ Every key stays in the visitor's browser and is passed to the provider per reque
 The server never stores or logs keys and adds no fees. The studio shows an estimated
 price before each generation and the real cost afterwards.
 
+Use the **Free models / Paid models** switch at the top to show only one kind.
+
 Money-saving features: Free/Budget/Premium filters, "Cheapest first" sorting,
 Draft mode (P-Video, P-Video 2, Seedance 2.5), and "Animate" to turn a free image into a video.
 
