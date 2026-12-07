@@ -200,3 +200,7 @@ input:focus { border-color: var(--a1); }
 .acct-pop p { color: var(--mut); font-size: 12.5px; margin: 8px 0; }
 .note { position: fixed; top: 70px; left: 50%; transform: translateX(-50%); z-index: 35; background: var(--panel2); border: 1px solid var(--line2); padding: 8px 14px; border-radius: 999px; font-size: 13px; cursor: pointer; }
 .note span { color: var(--mut); margin-left: 6px; }
+
+.legal-links { position: fixed; left: 16px; bottom: 6px; z-index: 5; font-size: 11px; color: var(--dim); }
+.legal-links a { color: var(--dim); margin-right: 10px; text-decoration: none; }
+@media (max-width: 720px) { .legal-links { display: none; } }
