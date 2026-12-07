@@ -39,7 +39,7 @@ const GOOGLE_MODELS: Model[] = [
 ]
 export const paidCatalog = catalogJson as unknown as Model[]
 export function allModels(local: boolean) {
-  return [...FREE_MODELS.filter(m => m.provider !== 'local' || local), ...GOOGLE_MODELS, ...paidCatalog]
+  return [...FREE_MODELS.filter(m => m.provider !== 'local' || local), ...paidCatalog, ...GOOGLE_MODELS]
 }
 
 export interface Settings { aspect: string | null; tier: string | null; duration: number | null }

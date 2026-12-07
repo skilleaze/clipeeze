@@ -4,6 +4,7 @@ import type { Job, Keys, Kind, Model, ModeKey, Settings } from './lib'
 import { currentUser, deleteFromLibrary, initCloud, loadLibrary, loadVault, onAuth, saveToLibrary, saveVault, signInWithGoogle, signOut, signedUrl } from './cloud'
 import type { User } from '@supabase/supabase-js'
 import Design from './Design'
+import { Chevron, Close, Download, Lock, Play, Plus } from './icons'
 
 type Tab = Kind | 'design' | 'library'
 type Plan = 'all' | 'google'
@@ -17,9 +18,8 @@ export default function App() {
   const [jobs, setJobs] = useState<Job[]>(loadJobs)
   const [handoff, setHandoff] = useState<string | null>(null)
   const [viewer, setViewer] = useState<Job | null>(null)
-  const [plan, setPlanState] = useState<Plan>(() => localStorage.getItem('clipeeze.plan') === 'google' ? 'google' : 'all')
-  const setPlan = (p: Plan) => { setPlanState(p); localStorage.setItem('clipeeze.plan', p) }
-  const models = useMemo(() => allModels(local).filter(m => plan === 'google' ? m.provider === 'google' : m.provider !== 'google'), [local, plan])
+  const plan: Plan = 'all'
+  const models = useMemo(() => allModels(local), [local])
 
   const [user, setUser] = useState<User | null>(null)
   const [cloudOn, setCloudOn] = useState(false)
@@ -164,21 +164,17 @@ export default function App() {
             <button key={t} className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>{t === 'video' ? 'Video' : t === 'image' ? 'Image' : t === 'design' ? 'Design' : 'Library'}</button>
           ))}
         </nav>
-        {tab !== 'design' && <div className="plan" role="radiogroup" aria-label="Model plan">
-          <button role="radio" aria-checked={plan === 'all'} className={plan === 'all' ? 'on' : ''} onClick={() => setPlan('all')}>All models</button>
-          <button role="radio" aria-checked={plan === 'google'} className={plan === 'google' ? 'on google' : ''} onClick={() => setPlan('google')}>Google AI</button>
-        </div>}
         <div className="top-right">
           {(spent > 0 || freeCount > 0) && <span className="spent" title="Provider costs of generations on this device">Spent {spent > 0 ? fmtCost(spent) : '$0'}{freeCount ? ` · ${freeCount} free` : ''}</span>}
-          <button className={`keybtn ${anyKey ? 'ok' : ''}`} onClick={() => setShowKey(true)}><span className="dot" />{anyKey ? 'Keys' : 'Connect keys'}</button>
+          <button className={`keybtn ${anyKey ? 'ok' : ''}`} onClick={() => setShowKey(true)}><span className="dot" />{anyKey ? 'API keys' : 'Add API keys'}</button>
           {cloudOn && (user ? <AccountMenu user={user} onLogout={logout} /> : <button className="gbtn" onClick={() => signInWithGoogle().catch(e => setSyncNote(e.message))}><GoogleG /> Sign in</button>)}
         </div>
       </header>
 
-      {syncNote && <div className="note" onClick={() => setSyncNote('')}>{syncNote} <span>✕</span></div>}
+      {syncNote && <div className="note" onClick={() => setSyncNote('')}>{syncNote} <span><Close size={12} /></span></div>}
       {tab === 'design' ? <main className="design-wrap"><Design keys={keys} onNeedKey={() => setShowKey(true)} onSaved={j => setJobs(js => [j, ...js])} /></main> :
       <main className="feed-wrap">
-        {visible.length === 0 ? <Hero kind={tab === 'image' ? 'image' : 'video'} plan={plan} hasKey={plan === 'google' ? !!keys.google : anyKey} onKey={() => setShowKey(true)} onFree={() => { setPlan('all'); setTab('image') }} models={models} /> : (
+        {visible.length === 0 ? <Hero kind={tab === 'image' ? 'image' : 'video'} hasKey={anyKey} onKey={() => setShowKey(true)} onFree={() => setTab('image')} models={models} /> : (
           <div className="feed">
             {visible.map(j => <Card key={j.id} job={j} onOpen={() => setViewer(j)} onRemove={() => remove(j)}
               onAnimate={async url => {
@@ -236,26 +232,23 @@ function AccountMenu({ user, onLogout }: { user: User; onLogout: () => void }) {
 }
 
 function Logo() {
-  return <svg width="26" height="26" viewBox="0 0 64 64" aria-hidden><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#FF6A3D" /><stop offset="1" stopColor="#B44DFF" /></linearGradient></defs><path d="M22 14 L52 32 L22 50 Z" fill="url(#lg)" /><rect x="10" y="14" width="6" height="36" rx="3" fill="url(#lg)" /></svg>
+  return <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden><rect x="1" y="1" width="22" height="22" rx="6" fill="none" stroke="#ededec" strokeWidth="1.5" /><path d="M10 8l6 4-6 4z" fill="#ededec" /></svg>
 }
 
-function Hero({ kind, plan, hasKey, onKey, onFree, models }: { kind: Kind; plan: Plan; hasKey: boolean; onKey: () => void; onFree: () => void; models: Model[] }) {
-  const picks = models.filter(m => m.kind === kind).slice(0, 8)
+function Hero({ kind, hasKey, onKey, onFree, models }: { kind: Kind; hasKey: boolean; onKey: () => void; onFree: () => void; models: Model[] }) {
+  const picks = models.filter(m => m.kind === kind && m.provider === 'runware').slice(0, 5)
   return (
     <section className="hero">
       <div className="hero-glow" />
-      <p className="eyebrow">{plan === 'google' ? 'Google AI Studio · Your own Gemini API key' : 'Free & paid models · No subscription · No markup'}</p>
-      <h1>{plan === 'google' ? <>Every Google model<br />with your Gemini key</> : kind === 'video' ? <>Direct cinematic AI video<br />with the world's best models</> : <>Create AI images<br />free, or for fractions of a cent</>}</h1>
-      <p className="sub">{plan === 'google'
-        ? 'Nano Banana 2.1, Nano Banana 2, Lite, Pro and Gemini Omni video — straight from Google with your AI Studio key. Image and video models need billing enabled on your Google project.'
-        : kind === 'video'
-          ? 'Seedance 2.5, Veo 3.1, Kling, Wan and budget models from half a cent per second. Connect your own Runware key and pay only API prices.'
-          : 'Free models with no signup, your free Cloudflare allowance, or premium models like Nano Banana, Seedream and FLUX — pick “Free” in the model list to stay at $0.'}</p>
+      <p className="eyebrow">{kind === 'video' ? 'AI video studio' : 'AI image studio'}</p>
+      <h1>{kind === 'video' ? <>Cinematic video,<br />made simply</> : <>Images, from free<br />to flawless</>}</h1>
+      <p className="sub">{kind === 'video'
+        ? 'Seedance, Veo, Kling, Wan and more in one place. Bring your own API key and pay only what the provider charges.'
+        : 'Start free with no sign-up, or choose premium models like Nano Banana, Seedream and FLUX when quality matters.'}</p>
       <div className="cta-row">
-        {plan === 'google' ? <button className="cta" onClick={onKey}>{hasKey ? 'Manage keys' : 'Add your Google AI Studio key'}</button>
-          : kind === 'image' ? <button className="cta" onClick={() => document.querySelector<HTMLTextAreaElement>('textarea')?.focus()}>Make a free image now</button>
-            : <button className="cta" onClick={onKey}>{hasKey ? 'Manage keys' : 'Connect your key to start'}</button>}
-        {kind === 'video' && <button className="ghost big" onClick={onFree}>Try free images first</button>}
+        {kind === 'image' ? <button className="cta" onClick={() => document.querySelector<HTMLTextAreaElement>('textarea')?.focus()}>Create a free image</button>
+          : <button className="cta" onClick={onKey}>{hasKey ? 'Manage API keys' : 'Add your API key'}</button>}
+        {kind === 'video' && <button className="ghost big" onClick={onFree}>Try free images</button>}
       </div>
       <div className="model-strip">
         {picks.map((m, i) => <div className="chipcard" key={m.id} style={{ ['--i' as string]: i }}><b>{m.name}</b><span>{priceTag(m)}</span></div>)}
@@ -301,9 +294,9 @@ function Card({ job, onOpen, onRemove, onAnimate }: { job: Job; onOpen: () => vo
           {[job.aspect, job.tier, job.duration ? `${job.duration}s` : null].filter(Boolean).map(t => <span key={t} className="tag dim">{t}</span>)}
           {job.status === 'success' && (job.provider === 'claude' ? <span className="tag dim">Made with Claude</span> : job.provider === 'google' ? <span className="tag dim">Billed by Google</span> : <span className={`tag ${cost > 0 ? 'cost' : 'free'}`}>{cost > 0 ? fmtCost(cost) : 'Free'}</span>)}
           <span className="spacer" />
-          {out && src && job.kind === 'image' && <button className="ic" title="Animate this image" onClick={() => onAnimate(out.url)}>▶ Animate</button>}
-          {src && <a className="ic" href={src} target="_blank" rel="noreferrer" download={`clipeeze-${job.id.slice(0, 8)}`}>↓</a>}
-          <button className="ic" title="Remove" onClick={onRemove}>✕</button>
+          {out && src && job.kind === 'image' && <button className="ic" title="Animate this image" onClick={() => onAnimate(out.url)}><Play /> Animate</button>}
+          {src && <a className="ic" href={src} target="_blank" rel="noreferrer" download={`clipeeze-${job.id.slice(0, 8)}`} title="Download"><Download /></a>}
+          <button className="ic" title="Remove" onClick={onRemove}><Close /></button>
         </div>
       </div>
     </article>
@@ -319,7 +312,10 @@ function useElapsed(since: number | null) {
 }
 
 function Composer({ kind, plan, models, keys, onSubmit, handoff, clearHandoff }: { kind: Kind; plan: Plan; models: Model[]; keys: Keys; onSubmit: (j: Job, m: Model, b: Record<string, unknown>) => void; handoff: string | null; clearHandoff: () => void }) {
-  const defaultId = () => { const saved = localStorage.getItem(`clipeeze.model.${kind}.${plan}`); return saved && models.some(m => m.id === saved) ? saved : (keys.cfToken && models.find(m => m.provider === 'cloudflare')?.id) || (keys.runware && models.find(m => m.provider === 'runware')?.id) || models[0].id }
+  const defaultId = () => { const saved = localStorage.getItem(`clipeeze.model.${kind}.${plan}`); if (saved && models.some(m => m.id === saved)) return saved
+    const pick = (p: string) => models.find(m => m.provider === p)?.id
+    if (kind === 'video') return pick('runware') || models[0].id
+    return (keys.runware && pick('runware')) || (keys.cfToken && pick('cloudflare')) || pick('pollinations') || models[0].id }
   const [modelId, setModelId] = useState(defaultId)
   const model = models.find(m => m.id === modelId) || models[0]
   const [picker, setPicker] = useState(false)
@@ -384,18 +380,18 @@ function Composer({ kind, plan, models, keys, onSubmit, handoff, clearHandoff }:
             onChange={e => setPrompt(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) go() }} rows={2} />
           <div className="controls">
             <button className="model-pill" onClick={() => setPicker(true)}>
-              <span className={`mdot ${model.provider === 'google' ? 'google' : model.provider !== 'runware' ? 'free' : ''}`} />{model.name}<span className="caret">▾</span>
+              <span className={`mdot ${model.provider === 'google' ? 'google' : model.provider !== 'runware' ? 'free' : ''}`} />{model.name}<span className="caret"><Chevron /></span>
             </button>
             {mode.aspects.length > 0 && <Menu label={<><AspectIcon a={settings.aspect!} />{settings.aspect}</>} options={mode.aspects} value={settings.aspect!} onPick={v => set('aspect', v)} render={v => <><AspectIcon a={v} />{v}</>} />}
             {mode.aspects.length === 0 && start && <span className="hint">Aspect follows your image</span>}
             {mode.tiers.length > 0 && <Menu label={settings.tier!} options={mode.tiers} value={settings.tier!} onPick={v => set('tier', v)} />}
             {mode.durations.length > 0 && <Menu label={`${settings.duration}s`} options={mode.durations.map(String)} value={String(settings.duration)} onPick={v => set('duration', Number(v))} render={v => `${v}s`} />}
-            {model.audio && <button className={`toggle ${audio ? 'on' : ''}`} onClick={() => setAudio(a => !a)}>♪ Audio {audio ? 'on' : 'off'}</button>}
-            {model.draft && <button className={`toggle ${draft ? 'on' : ''}`} title="Low-cost preview render" onClick={() => setDraft(d => !d)}>✎ Draft {draft ? 'on' : 'off'}</button>}
+            {model.audio && <button className={`toggle ${audio ? 'on' : ''}`} onClick={() => setAudio(a => !a)}>Audio {audio ? 'on' : 'off'}</button>}
+            {model.draft && <button className={`toggle ${draft ? 'on' : ''}`} title="Low-cost preview render" onClick={() => setDraft(d => !d)}>Draft {draft ? 'on' : 'off'}</button>}
             {kind === 'image' && model.maxCount > 1 && <Menu label={`×${count}`} options={['1', '2', '3', '4'].slice(0, model.maxCount)} value={String(count)} onPick={v => setCount(Number(v))} render={v => `×${v}`} />}
             <span className="spacer" />
-            <span className={`est ${est === 0 ? 'free' : ''}`} title="Estimate from the provider's published price list">{est === 0 ? 'Free' : est == null ? '' : `≈ ${fmtCost(est)}`}</span>
-            <button className="generate" onClick={go}>Generate <span>⌘↵</span></button>
+            <span className={`est ${est === 0 ? 'free' : ''}`} title="Estimate from the provider's published price list">{est === 0 ? 'Free' : est == null ? '' : `Est. ${fmtCost(est)}`}</span>
+            <button className="generate" onClick={go}>Generate</button>
           </div>
           {err && <p className="err-line">{err}</p>}
         </div>
@@ -430,17 +426,17 @@ function Menu({ label, options, value, onPick, render }: { label: React.ReactNod
 
 function Slot({ label, img, disabled, onFile, onClear }: { label: string; img: string | null; disabled?: boolean; onFile: (f?: File) => void; onClear: () => void }) {
   const input = useRef<HTMLInputElement>(null)
-  if (img) return <div className="slot filled"><img src={img} alt={label} /><button onClick={onClear} title="Remove">✕</button><span>{label}</span></div>
+  if (img) return <div className="slot filled"><img src={img} alt={label} /><button onClick={onClear} title="Remove"><Close size={11} /></button><span>{label}</span></div>
   return (
     <button className="slot" disabled={disabled} title={disabled ? 'This model does not accept images here' : `Add ${label.toLowerCase()}`} onClick={() => input.current?.click()}
       onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); onFile(e.dataTransfer.files[0]) }}>
-      <span className="plus">+</span><span>{label}</span>
+      <span className="plus"><Plus /></span><span>{label}</span>
       <input ref={input} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={e => { onFile(e.target.files?.[0]); e.target.value = '' }} />
     </button>
   )
 }
 
-type Filter = 'all' | 'free' | 'budget' | 'premium'
+type Filter = 'all' | 'free' | 'budget' | 'premium' | 'google'
 function ModelPicker({ models, current, onPick, onClose }: { models: Model[]; current: string; onPick: (id: string) => void; onClose: () => void }) {
   const [q, setQ] = useState('')
   const [filter, setFilter] = useState<Filter>('all')
@@ -448,22 +444,24 @@ function ModelPicker({ models, current, onPick, onClose }: { models: Model[]; cu
   const kind = models[0]?.kind
   const budgetMax = kind === 'video' ? 0.04 : 0.01
   let shown = models.filter(m => `${m.name} ${m.maker} ${m.tagline}`.toLowerCase().includes(q.toLowerCase()))
-  if (filter === 'free') shown = shown.filter(m => m.provider !== 'runware')
+  if (filter === 'free') shown = shown.filter(m => m.provider !== 'runware' && m.provider !== 'google')
+  if (filter === 'google') shown = shown.filter(m => m.provider === 'google')
   if (filter === 'budget') shown = shown.filter(m => m.provider === 'runware' && m.from != null && m.from <= budgetMax)
   if (filter === 'premium') shown = shown.filter(m => m.provider === 'runware' && (m.from == null || m.from > budgetMax))
   if (sort === 'price') shown = [...shown].sort((a, b) => (a.provider === 'runware' ? a.from ?? 99 : -1) - (b.provider === 'runware' ? b.from ?? 99 : -1))
   const allFree = models.every(m => m.provider !== 'runware' && m.provider !== 'google')
   const isGoogle = models.every(m => m.provider === 'google')
   const hasFree = models.some(m => m.provider !== 'runware' && m.provider !== 'google')
-  const filters: Filter[] = allFree || isGoogle ? [] : hasFree ? ['all', 'free', 'budget', 'premium'] : ['all', 'budget', 'premium']
+  const hasGoogle = models.some(m => m.provider === 'google')
+  const filters: Filter[] = allFree || isGoogle ? [] : (['all', 'free', 'budget', 'premium', 'google'] as Filter[]).filter(f => (f !== 'free' || hasFree) && (f !== 'google' || hasGoogle))
   return (
     <div className="overlay" onClick={onClose}>
       <div className="modal picker" onClick={e => e.stopPropagation()}>
-        <div className="modal-head"><h3>Choose a model</h3><input autoFocus placeholder="Search models…" value={q} onChange={e => setQ(e.target.value)} /><button className="x" onClick={onClose}>✕</button></div>
+        <div className="modal-head"><h3>Choose a model</h3><input autoFocus placeholder="Search models…" value={q} onChange={e => setQ(e.target.value)} /><button className="x" onClick={onClose} title="Close"><Close size={16} /></button></div>
         <div className="filters">
-          {filters.map(f => <button key={f} className={filter === f ? 'on' : ''} onClick={() => setFilter(f)}>{f === 'all' ? 'All' : f === 'free' ? 'Free' : f === 'budget' ? (kind === 'video' ? 'Budget (≤ 4¢/s)' : 'Budget (≤ 1¢)') : 'Premium'}</button>)}
+          {filters.map(f => <button key={f} className={filter === f ? 'on' : ''} onClick={() => setFilter(f)}>{f === 'all' ? 'All' : f === 'free' ? 'Free' : f === 'budget' ? 'Budget' : f === 'google' ? 'Google AI Studio' : 'Premium'}</button>)}
           <span className="spacer" />
-          {!allFree && !isGoogle && <button className={sort === 'price' ? 'on' : ''} onClick={() => setSort(s => s === 'price' ? 'featured' : 'price')}>↑ Cheapest first</button>}
+          {!allFree && !isGoogle && <button className={sort === 'price' ? 'on' : ''} onClick={() => setSort(s => s === 'price' ? 'featured' : 'price')}>Lowest price first</button>}
         </div>
         <div className="grid">
           {shown.map(m => {
@@ -476,7 +474,7 @@ function ModelPicker({ models, current, onPick, onClose }: { models: Model[]; cu
                 <span className="maker">{m.maker}</span>
                 <p>{m.tagline}</p>
                 <div className="mfeat">
-                  <span className={`price ${m.provider !== 'runware' ? 'free' : ''}`}>{priceTag(m)}</span>
+                  <span className={`price ${m.provider !== 'runware' && m.provider !== 'google' ? 'free' : ''}`}>{priceTag(m)}</span>
                   {tiers.length > 0 && <span>{tiers[tiers.length - 1]} max</span>}
                   {durs.length > 0 && <span>up to {Math.max(...durs)}s</span>}
                   {m.audio && <span>audio</span>}
@@ -528,7 +526,7 @@ function KeyModal({ current, signedIn, onClose, onSave }: { current: Keys; signe
   return (
     <div className="overlay" onClick={onClose}>
       <div className="modal keymodal" onClick={e => e.stopPropagation()}>
-        <div className="modal-head"><h3>Your keys</h3><button className="x" onClick={onClose}>✕</button></div>
+        <div className="modal-head"><h3>API keys</h3><button className="x" onClick={onClose} title="Close"><Close size={16} /></button></div>
         <p className="fine top0">“Free Flash” images need no key at all. Add keys to unlock more.</p>
 
         <section className="keysec">
@@ -544,8 +542,8 @@ function KeyModal({ current, signedIn, onClose, onSave }: { current: Keys; signe
           <h4>Cloudflare <span className="pill free">Free FLUX images every day</span></h4>
           <ol className="steps">
             <li>Create a free account at <a href="https://dash.cloudflare.com/sign-up" target="_blank" rel="noreferrer">cloudflare.com</a> (no card needed).</li>
-            <li>Copy your <b>Account ID</b> (dashboard → Workers & Pages, right side).</li>
-            <li>Create an API token at <a href="https://dash.cloudflare.com/profile/api-tokens" target="_blank" rel="noreferrer">API Tokens</a> → Create Token → use the <b>Workers AI</b> template.</li>
+            <li>Copy your <b>Account ID</b> (dashboard, Workers & Pages, right-hand side).</li>
+            <li>Create an API token at <a href="https://dash.cloudflare.com/profile/api-tokens" target="_blank" rel="noreferrer">API Tokens</a>, choose Create Token and use the <b>Workers AI</b> template.</li>
           </ol>
           <div className="two">
             <input className="keyinput" autoComplete="off" spellCheck={false} placeholder="Account ID" value={k.cfAccount} onChange={e => setK({ ...k, cfAccount: e.target.value })} />
@@ -557,7 +555,7 @@ function KeyModal({ current, signedIn, onClose, onSave }: { current: Keys; signe
           <h4>Google AI Studio <span className="pill">Nano Banana & Gemini Omni video</span></h4>
           <ol className="steps">
             <li>Open <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">aistudio.google.com/apikey</a> and click <b>Create API key</b>.</li>
-            <li>Image and video models need <b>billing turned on</b> for that project (AI Studio → Billing). Google bills you directly.</li>
+            <li>Image and video models need <b>billing turned on</b> for that project (in AI Studio, under Billing). Google bills you directly.</li>
           </ol>
           <input className="keyinput" type="password" autoComplete="off" spellCheck={false} placeholder="Google AI Studio (Gemini) API key" value={k.google} onChange={e => setK({ ...k, google: e.target.value })} />
         </section>
@@ -565,7 +563,7 @@ function KeyModal({ current, signedIn, onClose, onSave }: { current: Keys; signe
         <section className="keysec">
           <h4>Anthropic (Claude) <span className="pill">Design: posters, motion graphics, video editing</span></h4>
           <ol className="steps">
-            <li>Open <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noreferrer">console.anthropic.com → API keys</a> and click <b>Create Key</b>.</li>
+            <li>Open <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noreferrer">console.anthropic.com, API keys</a> and click <b>Create Key</b>.</li>
             <li>Add a little credit under Billing. A poster or animation usually costs a few cents.</li>
           </ol>
           <input className="keyinput" type="password" autoComplete="off" spellCheck={false} placeholder="Anthropic API key (sk-ant-…)" value={k.anthropic || ''} onChange={e => setK({ ...k, anthropic: e.target.value })} />
@@ -573,9 +571,9 @@ function KeyModal({ current, signedIn, onClose, onSave }: { current: Keys; signe
 
         {!signedIn && <label className="check"><input type="checkbox" checked={remember} onChange={e => setRemember(e.target.checked)} /> Remember on this device</label>}
         {msg && <p className="err-line">{msg}</p>}
-        <div className="privacy">{signedIn
-          ? '🔒 Your keys are saved encrypted to your Clipeeze account, so they follow you to any device you sign in on. They are only used to call the provider for your own requests. You pay providers directly — Clipeeze adds no fees.'
-          : '🔒 Keys stay in this browser. Clipeeze passes them to the provider for each request and never stores or logs them. Sign in with Google to keep them on every device. You pay providers directly — Clipeeze adds no fees.'}</div>
+        <div className="privacy"><Lock /><span>{signedIn
+          ? 'Your keys are saved encrypted to your Clipeeze account, so they follow you to any device you sign in on. They are only used to call the provider for your own requests. You pay providers directly — Clipeeze adds no fees.'
+          : 'Keys stay in this browser. Clipeeze passes them to the provider for each request and never stores or logs them. Sign in with Google to keep them on every device. You pay providers directly — Clipeeze adds no fees.'}</span></div>
         <div className="modal-actions">
           {(current.runware || current.cfToken || current.google || current.anthropic) && <button className="ghost" onClick={() => onSave({ runware: '', cfToken: '', cfAccount: '', google: '', anthropic: '' }, false)}>Remove all keys</button>}
           <span className="spacer" />

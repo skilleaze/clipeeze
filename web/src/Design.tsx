@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { fileToDataUri, putBlob } from './lib'
+import { Close, Download, Plus, Replay } from './icons'
 import type { Job, Keys } from './lib'
 
 type Mode = 'poster' | 'motion' | 'edit'
@@ -31,11 +32,11 @@ export default function Design({ keys, onNeedKey, onSaved }: { keys: Keys; onNee
   return (
     <div className="design">
       <div className="design-modes">
-        {(['poster', 'motion', 'edit'] as Mode[]).map(m => <button key={m} className={mode === m ? 'on' : ''} onClick={() => setMode(m)}>{m === 'poster' ? '🖼  Poster & graphics' : m === 'motion' ? '✨ Motion graphics' : '🎬 Edit my video'}</button>)}
+        {(['poster', 'motion', 'edit'] as Mode[]).map(m => <button key={m} className={mode === m ? 'on' : ''} onClick={() => setMode(m)}>{m === 'poster' ? 'Poster' : m === 'motion' ? 'Motion' : 'Video edit'}</button>)}
         <span className="spacer" />
-        <span className="hint">Powered by Claude · uses your Anthropic key</span>
+        <span className="hint">Powered by Claude</span>
       </div>
-      {!anthropic && <div className="needkey">Add your <b>Anthropic API key</b> in Keys to use Design. You pay Anthropic directly — a poster or animation is usually a few cents. <button className="cta small" onClick={onNeedKey}>Add key</button></div>}
+      {!anthropic && <div className="needkey"><span>Add your Anthropic API key to use Design. You pay Anthropic directly, usually a few cents per design.</span><button className="cta small" onClick={onNeedKey}>Add key</button></div>}
       {mode === 'edit' ? <VideoEditor apiKey={anthropic} onNeedKey={onNeedKey} onSaved={onSaved} /> : <Designer key={mode} kind={mode} apiKey={anthropic} onNeedKey={onNeedKey} onSaved={onSaved} />}
     </div>
   )
@@ -113,8 +114,8 @@ function Designer({ kind, apiKey, onNeedKey, onSaved }: { kind: 'poster' | 'moti
         </>}
         <label className="lbl">Images to use (logo, photos) <span className="opt">optional</span></label>
         <div className="assets">
-          {assets.map((a, i) => <div key={i} className="asset"><img src={a} alt="" /><button onClick={() => setAssets(x => x.filter((_, j) => j !== i))}>✕</button></div>)}
-          {assets.length < 6 && <button className="asset add" onClick={() => input.current?.click()}>+</button>}
+          {assets.map((a, i) => <div key={i} className="asset"><img src={a} alt="" /><button onClick={() => setAssets(x => x.filter((_, j) => j !== i))} title="Remove"><Close size={10} /></button></div>)}
+          {assets.length < 6 && <button className="asset add" onClick={() => input.current?.click()} title="Add image"><Plus /></button>}
           <input ref={input} type="file" accept="image/png,image/jpeg,image/webp" hidden multiple onChange={async e => {
             const files = [...(e.target.files || [])].slice(0, 6 - assets.length); e.target.value = ''
             for (const f of files) { try { const d = await fileToDataUri(f, true); setAssets(x => [...x, d]) } catch (er) { setErr((er as Error).message) } }
@@ -137,9 +138,9 @@ function Designer({ kind, apiKey, onNeedKey, onSaved }: { kind: 'poster' | 'moti
         <div className="stage-bar">
           <span>{current ? `${W}×${H}${kind === 'motion' ? ` · ${s.duration}s` : ''}` : 'Preview'}</span>
           <span className="spacer" />
-          {current && kind === 'motion' && <button className="ghost" onClick={() => setReplay(r => r + 1)}>↻ Replay</button>}
+          {current && kind === 'motion' && <button className="ghost" onClick={() => setReplay(r => r + 1)}><Replay /> Replay</button>}
           {current && <button className="generate small" disabled={!!busy} onClick={exportIt}>{kind === 'poster' ? 'Save PNG' : 'Render MP4'}</button>}
-          {saved && <a className="ghost" href={saved} download={`clipeeze-${kind}.${kind === 'poster' ? 'png' : 'mp4'}`}>↓ Download</a>}
+          {saved && <a className="ghost" href={saved} download={`clipeeze-${kind}.${kind === 'poster' ? 'png' : 'mp4'}`}><Download /> Download</a>}
         </div>
         <div className="canvas-wrap">
           {current ? <Preview html={current.html} assets={assets} w={W} h={H} replay={replay} /> : <div className="empty-stage"><b>{kind === 'poster' ? 'Your poster appears here' : 'Your animation plays here'}</b><span>Claude writes the design as code, so text, colours and logos come out exact. Ask for changes in plain words.</span></div>}
@@ -238,14 +239,14 @@ function VideoEditor({ apiKey, onNeedKey, onSaved }: { apiKey: string; onNeedKey
       <aside className="panel">
         <label className="lbl">Your clips</label>
         <div className="clips">
-          {clips.map((c, i) => <div key={c.id} className="clipitem"><b>Clip {i + 1}</b><span>{c.name}</span><em>{c.duration.toFixed(1)}s · {c.width}×{c.height}</em><button onClick={() => setClips(x => x.filter(y => y.id !== c.id))}>✕</button></div>)}
+          {clips.map((c, i) => <div key={c.id} className="clipitem"><b>Clip {i + 1}</b><span>{c.name}</span><em>{c.duration.toFixed(1)}s · {c.width}×{c.height}</em><button onClick={() => setClips(x => x.filter(y => y.id !== c.id))} title="Remove"><Close size={12} /></button></div>)}
           {uploading && <div className="clipitem"><b>Uploading</b><span>{uploading.name}</span><em>{uploading.pct}%</em></div>}
-          {clips.length < 8 && !uploading && <button className="ghost" onClick={() => vid.current?.click()}>+ Add video</button>}
+          {clips.length < 8 && !uploading && <button className="ghost" onClick={() => vid.current?.click()}><Plus /> Add video</button>}
           <input ref={vid} type="file" accept="video/mp4,video/quicktime,video/webm" hidden multiple onChange={async e => { const files = [...(e.target.files || [])]; e.target.value = ''; for (const f of files) await upload(f) }} />
         </div>
         <label className="lbl">Logo <span className="opt">optional</span></label>
         <div className="assets">
-          {logo ? <div className="asset"><img src={logo} alt="" /><button onClick={() => setLogo(null)}>✕</button></div> : <button className="asset add" onClick={() => lg.current?.click()}>+</button>}
+          {logo ? <div className="asset"><img src={logo} alt="" /><button onClick={() => setLogo(null)} title="Remove"><Close size={10} /></button></div> : <button className="asset add" onClick={() => lg.current?.click()} title="Add logo"><Plus /></button>}
           <input ref={lg} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={async e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) setLogo(await fileToDataUri(f, true)) }} />
         </div>
         <label className="lbl">Output</label>
@@ -260,7 +261,7 @@ function VideoEditor({ apiKey, onNeedKey, onSaved }: { apiKey: string; onNeedKey
         <p className="fine">Claude watches frames from your clips and plans the cuts, order, speed, framing, titles, logo and fades. It can't hear speech, so captions of what's said aren't automatic yet.</p>
       </aside>
       <section className="stage">
-        <div className="stage-bar"><span>{result ? result.summary || 'Edited video' : 'Result'}</span><span className="spacer" />{result && <a className="generate small" href={result.url} download="clipeeze-edit.mp4">↓ Download</a>}</div>
+        <div className="stage-bar"><span>{result ? result.summary || 'Edited video' : 'Result'}</span><span className="spacer" />{result && <a className="generate small" href={result.url} download="clipeeze-edit.mp4"><Download /> Download</a>}</div>
         <div className="canvas-wrap">
           {result ? <video className="result-video" src={result.url} controls autoPlay playsInline /> : <div className="empty-stage"><b>Your edited video appears here</b><span>Upload clips (up to 8, 300 MB each), describe the edit, and Claude does the rest. Saved to your Library automatically.</span></div>}
           {busy && <div className="busy-over"><div className="spinner" /><span>{busy}</span></div>}
