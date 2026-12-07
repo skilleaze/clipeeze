@@ -5,7 +5,7 @@ import { currentUser, deleteFromLibrary, initCloud, loadLibrary, loadVault, onAu
 import type { User } from '@supabase/supabase-js'
 
 type Tab = Kind | 'library'
-type Plan = 'free' | 'paid' | 'google'
+type Plan = 'all' | 'google'
 const ASPECT_ICON: Record<string, [number, number]> = { '16:9': [22, 12.4], '9:16': [12.4, 22], '1:1': [16, 16], '4:3': [20, 15], '3:4': [15, 20], '21:9': [24, 10.3], '3:2': [21, 14], '2:3': [14, 21], '4:5': [16, 20], '5:4': [20, 16] }
 
 export default function App() {
@@ -16,9 +16,9 @@ export default function App() {
   const [jobs, setJobs] = useState<Job[]>(loadJobs)
   const [handoff, setHandoff] = useState<string | null>(null)
   const [viewer, setViewer] = useState<Job | null>(null)
-  const [plan, setPlanState] = useState<Plan>(() => (localStorage.getItem('clipeeze.plan') as Plan) || (keyStore.get().runware ? 'paid' : 'free'))
+  const [plan, setPlanState] = useState<Plan>(() => localStorage.getItem('clipeeze.plan') === 'google' ? 'google' : 'all')
   const setPlan = (p: Plan) => { setPlanState(p); localStorage.setItem('clipeeze.plan', p) }
-  const models = useMemo(() => allModels(local).filter(m => plan === 'google' ? m.provider === 'google' : plan === 'paid' ? m.provider === 'runware' : m.provider !== 'runware' && m.provider !== 'google'), [local, plan])
+  const models = useMemo(() => allModels(local).filter(m => plan === 'google' ? m.provider === 'google' : m.provider !== 'google'), [local, plan])
 
   const [user, setUser] = useState<User | null>(null)
   const [cloudOn, setCloudOn] = useState(false)
@@ -164,8 +164,7 @@ export default function App() {
           ))}
         </nav>
         <div className="plan" role="radiogroup" aria-label="Model plan">
-          <button role="radio" aria-checked={plan === 'free'} className={plan === 'free' ? 'on free' : ''} onClick={() => setPlan('free')}>Free models</button>
-          <button role="radio" aria-checked={plan === 'paid'} className={plan === 'paid' ? 'on' : ''} onClick={() => setPlan('paid')}>Paid models</button>
+          <button role="radio" aria-checked={plan === 'all'} className={plan === 'all' ? 'on' : ''} onClick={() => setPlan('all')}>All models</button>
           <button role="radio" aria-checked={plan === 'google'} className={plan === 'google' ? 'on google' : ''} onClick={() => setPlan('google')}>Google AI</button>
         </div>
         <div className="top-right">
@@ -177,8 +176,7 @@ export default function App() {
 
       {syncNote && <div className="note" onClick={() => setSyncNote('')}>{syncNote} <span>✕</span></div>}
       <main className="feed-wrap">
-        {plan === 'free' && tab === 'video' ? <NoFreeVideo onImages={() => setTab('image')} onPaid={() => setPlan('paid')} hasVideos={visible.length > 0} /> : null}
-        {plan === 'free' && tab === 'video' && visible.length === 0 ? null : visible.length === 0 ? <Hero kind={tab === 'image' ? 'image' : 'video'} plan={plan} hasKey={plan === 'google' ? !!keys.google : anyKey} onKey={() => setShowKey(true)} onFree={() => { setPlan('free'); setTab('image') }} models={models} /> : (
+        {visible.length === 0 ? <Hero kind={tab === 'image' ? 'image' : 'video'} plan={plan} hasKey={plan === 'google' ? !!keys.google : anyKey} onKey={() => setShowKey(true)} onFree={() => { setPlan('all'); setTab('image') }} models={models} /> : (
           <div className="feed">
             {visible.map(j => <Card key={j.id} job={j} onOpen={() => setViewer(j)} onRemove={() => remove(j)}
               onAnimate={async url => {
@@ -239,39 +237,23 @@ function Logo() {
   return <svg width="26" height="26" viewBox="0 0 64 64" aria-hidden><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#FF6A3D" /><stop offset="1" stopColor="#B44DFF" /></linearGradient></defs><path d="M22 14 L52 32 L22 50 Z" fill="url(#lg)" /><rect x="10" y="14" width="6" height="36" rx="3" fill="url(#lg)" /></svg>
 }
 
-function NoFreeVideo({ onImages, onPaid, hasVideos }: { onImages: () => void; onPaid: () => void; hasVideos: boolean }) {
-  return (
-    <section className={`nofree ${hasVideos ? 'compact' : ''}`}>
-      <h2>No free video models yet</h2>
-      <p>Every AI video model costs money to run. Make free images here, then switch to <b>Paid models</b> and use “Animate” with a budget model like P-Video (from half a cent per second).</p>
-      <div className="cta-row">
-        <button className="cta" onClick={onImages}>Make free images</button>
-        <button className="ghost big" onClick={onPaid}>Switch to Paid models</button>
-      </div>
-    </section>
-  )
-}
-
 function Hero({ kind, plan, hasKey, onKey, onFree, models }: { kind: Kind; plan: Plan; hasKey: boolean; onKey: () => void; onFree: () => void; models: Model[] }) {
   const picks = models.filter(m => m.kind === kind).slice(0, 8)
   return (
     <section className="hero">
       <div className="hero-glow" />
-      <p className="eyebrow">{plan === 'free' ? 'Free models only · No card · No signup needed' : plan === 'google' ? 'Google AI Studio · Your own Gemini API key' : 'Paid models · No subscription · No markup'}</p>
-      <h1>{plan === 'free' ? <>Create AI images<br />completely free</> : plan === 'google' ? <>Every Google model<br />with your Gemini key</> : kind === 'video' ? <>Direct cinematic AI video<br />with the world's best models</> : <>Premium AI images<br />for fractions of a cent</>}</h1>
-      <p className="sub">{plan === 'free'
-        ? 'Free Flash needs nothing at all. Add a free Cloudflare account for sharper FLUX images every day, or run Clipeeze on your Mac for unlimited local images.'
-        : plan === 'google'
-          ? 'Nano Banana 2.1, Nano Banana 2, Lite, Pro and Gemini Omni video — straight from Google with your AI Studio key. Image and video models need billing enabled on your Google project.'
-          : kind === 'video'
+      <p className="eyebrow">{plan === 'google' ? 'Google AI Studio · Your own Gemini API key' : 'Free & paid models · No subscription · No markup'}</p>
+      <h1>{plan === 'google' ? <>Every Google model<br />with your Gemini key</> : kind === 'video' ? <>Direct cinematic AI video<br />with the world's best models</> : <>Create AI images<br />free, or for fractions of a cent</>}</h1>
+      <p className="sub">{plan === 'google'
+        ? 'Nano Banana 2.1, Nano Banana 2, Lite, Pro and Gemini Omni video — straight from Google with your AI Studio key. Image and video models need billing enabled on your Google project.'
+        : kind === 'video'
           ? 'Seedance 2.5, Veo 3.1, Kling, Wan and budget models from half a cent per second. Connect your own Runware key and pay only API prices.'
-          : 'Nano Banana, Seedream, FLUX, GPT Image, Ideogram and budget models from a third of a cent. Connect your own Runware key and pay only API prices.'}</p>
+          : 'Free models with no signup, your free Cloudflare allowance, or premium models like Nano Banana, Seedream and FLUX — pick “Free” in the model list to stay at $0.'}</p>
       <div className="cta-row">
-        {plan === 'free'
-          ? <button className="cta" onClick={() => document.querySelector<HTMLTextAreaElement>('textarea')?.focus()}>Make a free image now</button>
-          : plan === 'google' ? <button className="cta" onClick={onKey}>{hasKey ? 'Manage keys' : 'Add your Google AI Studio key'}</button>
-          : <button className="cta" onClick={onKey}>{hasKey ? 'Manage keys' : 'Connect your key to start'}</button>}
-        {plan !== 'free' && <button className="ghost big" onClick={onFree}>Switch to free models</button>}
+        {plan === 'google' ? <button className="cta" onClick={onKey}>{hasKey ? 'Manage keys' : 'Add your Google AI Studio key'}</button>
+          : kind === 'image' ? <button className="cta" onClick={() => document.querySelector<HTMLTextAreaElement>('textarea')?.focus()}>Make a free image now</button>
+            : <button className="cta" onClick={onKey}>{hasKey ? 'Manage keys' : 'Connect your key to start'}</button>}
+        {kind === 'video' && <button className="ghost big" onClick={onFree}>Try free images first</button>}
       </div>
       <div className="model-strip">
         {picks.map((m, i) => <div className="chipcard" key={m.id} style={{ ['--i' as string]: i }}><b>{m.name}</b><span>{priceTag(m)}</span></div>)}
@@ -335,7 +317,7 @@ function useElapsed(since: number | null) {
 }
 
 function Composer({ kind, plan, models, keys, onSubmit, handoff, clearHandoff }: { kind: Kind; plan: Plan; models: Model[]; keys: Keys; onSubmit: (j: Job, m: Model, b: Record<string, unknown>) => void; handoff: string | null; clearHandoff: () => void }) {
-  const defaultId = () => { const saved = localStorage.getItem(`clipeeze.model.${kind}.${plan}`); return saved && models.some(m => m.id === saved) ? saved : (keys.cfToken && models.find(m => m.provider === 'cloudflare')?.id) || models[0].id }
+  const defaultId = () => { const saved = localStorage.getItem(`clipeeze.model.${kind}.${plan}`); return saved && models.some(m => m.id === saved) ? saved : (keys.cfToken && models.find(m => m.provider === 'cloudflare')?.id) || (keys.runware && models.find(m => m.provider === 'runware')?.id) || models[0].id }
   const [modelId, setModelId] = useState(defaultId)
   const model = models.find(m => m.id === modelId) || models[0]
   const [picker, setPicker] = useState(false)
@@ -470,7 +452,8 @@ function ModelPicker({ models, current, onPick, onClose }: { models: Model[]; cu
   if (sort === 'price') shown = [...shown].sort((a, b) => (a.provider === 'runware' ? a.from ?? 99 : -1) - (b.provider === 'runware' ? b.from ?? 99 : -1))
   const allFree = models.every(m => m.provider !== 'runware' && m.provider !== 'google')
   const isGoogle = models.every(m => m.provider === 'google')
-  const filters: Filter[] = allFree || isGoogle ? [] : ['all', 'budget', 'premium']
+  const hasFree = models.some(m => m.provider !== 'runware' && m.provider !== 'google')
+  const filters: Filter[] = allFree || isGoogle ? [] : hasFree ? ['all', 'free', 'budget', 'premium'] : ['all', 'budget', 'premium']
   return (
     <div className="overlay" onClick={onClose}>
       <div className="modal picker" onClick={e => e.stopPropagation()}>
@@ -504,7 +487,7 @@ function ModelPicker({ models, current, onPick, onClose }: { models: Model[]; cu
           })}
           {!shown.length && <p className="fine">No models match.</p>}
         </div>
-        {isGoogle ? <p className="fine">Google models are billed by Google to the project behind your AI Studio key, at Google's own prices. Free-tier keys can't make images or video.</p> : allFree ? <p className="fine">Free models cost nothing. Switch to “Paid models” at the top for Seedance, Veo, Kling, Nano Banana and budget models.</p> : <p className="fine">Paid models are charged by the provider to your own Runware account at their published API price. Tip: draft on Budget models, then render your final take on a Premium one.</p>}
+        {isGoogle ? <p className="fine">Google models are billed by Google to the project behind your AI Studio key, at Google's own prices. Free-tier keys can't make images or video.</p> : <p className="fine">{hasFree ? 'Free models cost nothing. ' : ''}Paid models are charged by the provider to your own Runware account at their published API price. Tip: draft on Budget models, then render your final take on a Premium one.</p>}
       </div>
     </div>
   )
