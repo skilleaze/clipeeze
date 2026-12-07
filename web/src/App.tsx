@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { allModels, api, deleteMedia, putBlob, estimate, fileToDataUri, fixSettings, fmtCost, getMedia, keyStore, loadJobs, pollinations, pollinationsWait, priceTag, putMedia, saveJobs, toDataUri } from './lib'
 import type { Job, Keys, Kind, Model, ModeKey, Settings } from './lib'
+import { currentUser, deleteFromLibrary, initCloud, loadLibrary, loadVault, onAuth, saveToLibrary, saveVault, signInWithGoogle, signOut, signedUrl } from './cloud'
+import type { User } from '@supabase/supabase-js'
 
 type Tab = Kind | 'library'
 type Plan = 'free' | 'paid' | 'google'
@@ -18,8 +20,58 @@ export default function App() {
   const setPlan = (p: Plan) => { setPlanState(p); localStorage.setItem('clipeeze.plan', p) }
   const models = useMemo(() => allModels(local).filter(m => plan === 'google' ? m.provider === 'google' : plan === 'paid' ? m.provider === 'runware' : m.provider !== 'runware' && m.provider !== 'google'), [local, plan])
 
-  useEffect(() => { fetch('/api/config').then(r => r.json()).then(c => setLocal(!!c.local)).catch(() => {}) }, [])
+  const [user, setUser] = useState<User | null>(null)
+  const [cloudOn, setCloudOn] = useState(false)
+  const [syncNote, setSyncNote] = useState('')
+  useEffect(() => {
+    let off = () => {}
+    fetch('/api/config').then(r => r.json()).then(async c => {
+      setLocal(!!c.local)
+      if (initCloud(c.supabaseUrl, c.supabaseKey)) {
+        setCloudOn(true)
+        setUser(await currentUser())
+        off = onAuth(setUser)
+      }
+    }).catch(() => {})
+    return () => off()
+  }, [])
+
+  // When someone signs in: restore their saved keys and library from their account.
+  const userId = user?.id
+  useEffect(() => {
+    if (!userId) return
+    let cancelled = false
+    ;(async () => {
+      try {
+        const vault = await loadVault()
+        const local = keyStore.get()
+        if (vault && Object.values(vault).some(Boolean)) {
+          const merged = { runware: vault.runware || local.runware, cfToken: vault.cfToken || local.cfToken, cfAccount: vault.cfAccount || local.cfAccount, google: vault.google || local.google }
+          if (!cancelled) { keyStore.set(merged, true); setKeys(merged) }
+          if (JSON.stringify(merged) !== JSON.stringify(vault)) await saveVault(merged)
+        } else if (Object.values(local).some(Boolean)) await saveVault(local)
+      } catch { /* vault unavailable */ }
+      try {
+        const lib = await loadLibrary()
+        if (!cancelled) setJobs(js => { const ids = new Set(lib.map(j => j.id)); return [...js.filter(j => !ids.has(j.id)), ...lib].sort((a, b) => b.createdAt - a.createdAt) })
+      } catch { if (!cancelled) setSyncNote('Couldn’t load your saved library.') }
+    })()
+    return () => { cancelled = true }
+  }, [userId])
   useEffect(() => { saveJobs(jobs) }, [jobs])
+
+  // Save every finished generation to the signed-in user's library.
+  const saving = useRef(new Set<string>())
+  useEffect(() => {
+    if (!userId) return
+    for (const j of jobs) {
+      if (j.status !== 'success' || j.saved || !j.outputs.length || saving.current.has(j.id)) continue
+      saving.current.add(j.id)
+      saveToLibrary(j).then(outputs => setJobs(js => js.map(x => x.id === j.id ? { ...x, outputs, saved: true } : x)))
+        .catch(() => setSyncNote('Some items couldn’t be saved to your account yet. They’re still on this device.'))
+        .finally(() => saving.current.delete(j.id))
+    }
+  }, [jobs, userId])
   const update = useCallback((id: string, patch: Partial<Job>) => setJobs(js => js.map(j => j.id === id ? { ...j, ...patch } : j)), [])
 
   const keyRef = useRef(keys); keyRef.current = keys
@@ -90,7 +142,13 @@ export default function App() {
     } catch (e) { update(job.id, { status: 'error', error: (e as Error).message }) }
   }
 
-  const remove = (j: Job) => { j.outputs.forEach(o => deleteMedia(o.url)); setJobs(js => js.filter(x => x.id !== j.id)) }
+  const remove = (j: Job) => { j.outputs.forEach(o => deleteMedia(o.url)); if (j.saved) deleteFromLibrary(j).catch(() => {}); setJobs(js => js.filter(x => x.id !== j.id)) }
+  const logout = async () => {
+    await signOut()
+    keyStore.set({ runware: '', cfToken: '', cfAccount: '', google: '' }, false)
+    setKeys(keyStore.get())
+    setJobs(js => js.filter(j => !j.saved))
+  }
   const visible = tab === 'library' ? jobs : jobs.filter(j => j.kind === tab)
   const spent = jobs.reduce((s, j) => s + j.outputs.reduce((a, o) => a + (o.cost ?? 0), 0), 0)
   const freeCount = jobs.filter(j => j.status === 'success' && j.provider && j.provider !== 'runware' && j.provider !== 'google').length
@@ -113,23 +171,65 @@ export default function App() {
         <div className="top-right">
           {(spent > 0 || freeCount > 0) && <span className="spent" title="Provider costs of generations on this device">Spent {spent > 0 ? fmtCost(spent) : '$0'}{freeCount ? ` · ${freeCount} free` : ''}</span>}
           <button className={`keybtn ${anyKey ? 'ok' : ''}`} onClick={() => setShowKey(true)}><span className="dot" />{anyKey ? 'Keys' : 'Connect keys'}</button>
+          {cloudOn && (user ? <AccountMenu user={user} onLogout={logout} /> : <button className="gbtn" onClick={() => signInWithGoogle().catch(e => setSyncNote(e.message))}><GoogleG /> Sign in</button>)}
         </div>
       </header>
 
+      {syncNote && <div className="note" onClick={() => setSyncNote('')}>{syncNote} <span>✕</span></div>}
       <main className="feed-wrap">
         {plan === 'free' && tab === 'video' ? <NoFreeVideo onImages={() => setTab('image')} onPaid={() => setPlan('paid')} hasVideos={visible.length > 0} /> : null}
         {plan === 'free' && tab === 'video' && visible.length === 0 ? null : visible.length === 0 ? <Hero kind={tab === 'image' ? 'image' : 'video'} plan={plan} hasKey={plan === 'google' ? !!keys.google : anyKey} onKey={() => setShowKey(true)} onFree={() => { setPlan('free'); setTab('image') }} models={models} /> : (
           <div className="feed">
             {visible.map(j => <Card key={j.id} job={j} onOpen={() => setViewer(j)} onRemove={() => remove(j)}
-              onAnimate={async url => { try { setHandoff(await toDataUri(url)); setTab('video') } catch { /* gone */ } }} />)}
+              onAnimate={async url => {
+                try {
+                  let src = url
+                  if (url.startsWith('sb:')) {
+                    const signed = await signedUrl(url); if (!signed) return
+                    const blob = await (await fetch(signed)).blob()
+                    src = await new Promise<string>(res => { const fr = new FileReader(); fr.onload = () => res(fr.result as string); fr.readAsDataURL(blob) })
+                  }
+                  setHandoff(await toDataUri(src)); setTab('video')
+                } catch { /* gone */ }
+              }} />)}
           </div>
         )}
       </main>
 
       {tab !== 'library' && models.some(m => m.kind === tab) && <Composer kind={tab} key={`${tab}-${plan}`} plan={plan} models={models.filter(m => m.kind === tab)} keys={keys} onSubmit={submit}
         handoff={tab === 'video' ? handoff : null} clearHandoff={() => setHandoff(null)} />}
-      {showKey && <KeyModal current={keys} onClose={() => setShowKey(false)} onSave={(k, remember) => { keyStore.set(k, remember); setKeys(k); setShowKey(false) }} />}
+      {showKey && <KeyModal current={keys} signedIn={!!user} onClose={() => setShowKey(false)} onSave={(k, remember) => {
+        keyStore.set(k, remember || !!user); setKeys(k); setShowKey(false)
+        if (user) saveVault(k).catch(() => setSyncNote('Couldn’t save your keys to your account. They’re saved on this device.'))
+      }} />}
       {viewer && <Viewer job={viewer} onClose={() => setViewer(null)} />}
+    </div>
+  )
+}
+
+function GoogleG() {
+  return <svg width="16" height="16" viewBox="0 0 48 48" aria-hidden><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z" /><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z" /><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z" /><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z" /></svg>
+}
+
+function AccountMenu({ user, onLogout }: { user: User; onLogout: () => void }) {
+  const [open, setOpen] = useState(false)
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!open) return
+    const h = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false) }
+    document.addEventListener('mousedown', h); return () => document.removeEventListener('mousedown', h)
+  }, [open])
+  const meta = user.user_metadata || {}
+  const name = (meta.full_name || meta.name || user.email || 'Account') as string
+  const pic = meta.avatar_url as string | undefined
+  return (
+    <div className="acct" ref={ref}>
+      <button className="avatar" onClick={() => setOpen(o => !o)} title={name}>{pic ? <img src={pic} alt="" referrerPolicy="no-referrer" /> : name.slice(0, 1).toUpperCase()}</button>
+      {open && <div className="acct-pop">
+        <b>{name}</b><span>{user.email}</span>
+        <p>Your keys and generations are saved to this account.</p>
+        <button className="ghost" onClick={() => { setOpen(false); onLogout() }}>Sign out</button>
+      </div>}
     </div>
   )
 }
@@ -180,8 +280,9 @@ function Hero({ kind, plan, hasKey, onKey, onFree, models }: { kind: Kind; plan:
 }
 
 function useMediaUrl(url?: string) {
-  const [resolved, setResolved] = useState<string | undefined>(url?.startsWith('idb:') ? undefined : url)
+  const [resolved, setResolved] = useState<string | undefined>(url?.startsWith('idb:') || url?.startsWith('sb:') ? undefined : url)
   useEffect(() => {
+    if (url?.startsWith('sb:')) { let live = true; signedUrl(url).then(u => { if (live) setResolved(u) }); return () => { live = false } }
     if (!url?.startsWith('idb:')) { setResolved(url); return }
     let obj: string | undefined
     getMedia(url).then(b => { if (b) { obj = URL.createObjectURL(b); setResolved(obj) } })
@@ -408,7 +509,7 @@ function ModelPicker({ models, current, onPick, onClose }: { models: Model[]; cu
   )
 }
 
-function KeyModal({ current, onClose, onSave }: { current: Keys; onClose: () => void; onSave: (k: Keys, remember: boolean) => void }) {
+function KeyModal({ current, signedIn, onClose, onSave }: { current: Keys; signedIn: boolean; onClose: () => void; onSave: (k: Keys, remember: boolean) => void }) {
   const [k, setK] = useState<Keys>(current)
   const [remember, setRemember] = useState(current.runware || current.cfToken || current.google ? keyStore.remembered() : true)
   const [busy, setBusy] = useState(false)
@@ -469,9 +570,11 @@ function KeyModal({ current, onClose, onSave }: { current: Keys; onClose: () => 
           <input className="keyinput" type="password" autoComplete="off" spellCheck={false} placeholder="Google AI Studio (Gemini) API key" value={k.google} onChange={e => setK({ ...k, google: e.target.value })} />
         </section>
 
-        <label className="check"><input type="checkbox" checked={remember} onChange={e => setRemember(e.target.checked)} /> Remember on this device</label>
+        {!signedIn && <label className="check"><input type="checkbox" checked={remember} onChange={e => setRemember(e.target.checked)} /> Remember on this device</label>}
         {msg && <p className="err-line">{msg}</p>}
-        <div className="privacy">🔒 Keys stay in this browser. Clipeeze passes them to the provider for each request and never stores or logs them. You pay providers directly — Clipeeze adds no fees.</div>
+        <div className="privacy">{signedIn
+          ? '🔒 Your keys are saved encrypted to your Clipeeze account, so they follow you to any device you sign in on. They are only used to call the provider for your own requests. You pay providers directly — Clipeeze adds no fees.'
+          : '🔒 Keys stay in this browser. Clipeeze passes them to the provider for each request and never stores or logs them. Sign in with Google to keep them on every device. You pay providers directly — Clipeeze adds no fees.'}</div>
         <div className="modal-actions">
           {(current.runware || current.cfToken || current.google) && <button className="ghost" onClick={() => onSave({ runware: '', cfToken: '', cfAccount: '', google: '' }, false)}>Remove all keys</button>}
           <span className="spacer" />

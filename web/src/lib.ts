@@ -94,7 +94,7 @@ export interface Job {
   id: string; taskUUID?: string; kind: Kind; provider?: Provider; modelId: string; modelName: string; prompt: string
   aspect: string | null; tier: string | null; duration: number | null
   status: 'submitting' | 'processing' | 'success' | 'error'; error?: string
-  outputs: { url: string; cost: number | null }[]; createdAt: number
+  outputs: { url: string; cost: number | null }[]; createdAt: number; saved?: boolean
 }
 
 // ---- keys (kept in this browser only) ----

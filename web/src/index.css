@@ -190,3 +190,13 @@ input:focus { border-color: var(--a1); }
 .plan button.on.google { background: linear-gradient(120deg,#4285F4,#9B72CB 55%,#D96570); color: #fff; }
 
 .mdot.google { background: linear-gradient(120deg,#4285F4,#D96570); }
+.gbtn { display: flex; align-items: center; gap: 8px; padding: 8px 14px; border-radius: 999px; background: #fff; color: #1f1f1f; font-weight: 600; font-size: 13.5px; white-space: nowrap; }
+.gbtn:hover { background: #f1f1f1; }
+.acct { position: relative; }
+.avatar { width: 36px; height: 36px; border-radius: 50%; overflow: hidden; background: var(--grad); color: #fff; font-weight: 700; display: grid; place-items: center; border: 2px solid var(--line2); }
+.avatar img { width: 100%; height: 100%; object-fit: cover; }
+.acct-pop { position: absolute; right: 0; top: calc(100% + 8px); width: 260px; background: var(--panel2); border: 1px solid var(--line2); border-radius: 14px; padding: 14px; display: flex; flex-direction: column; gap: 4px; box-shadow: 0 10px 40px #000; z-index: 40; }
+.acct-pop span { color: var(--mut); font-size: 12.5px; }
+.acct-pop p { color: var(--mut); font-size: 12.5px; margin: 8px 0; }
+.note { position: fixed; top: 70px; left: 50%; transform: translateX(-50%); z-index: 35; background: var(--panel2); border: 1px solid var(--line2); padding: 8px 14px; border-radius: 999px; font-size: 13px; cursor: pointer; }
+.note span { color: var(--mut); margin-left: 6px; }
