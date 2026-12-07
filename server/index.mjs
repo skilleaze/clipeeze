@@ -220,6 +220,7 @@ app.use("/api", (_req, res) => res.status(404).json({ error: "Not found" }));
 const dist = path.join(here, "..", "web", "dist");
 if (existsSync(dist)) {
   app.use(express.static(dist, { index: false, maxAge: "1h" }));
+  app.get(["/brand", "/brand/"], (_req, res) => res.sendFile(path.join(dist, "brand", "index.html")));
   app.get(/.*/, (_req, res) => res.sendFile(path.join(dist, "index.html")));
 }
 

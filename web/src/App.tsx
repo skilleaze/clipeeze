@@ -200,7 +200,7 @@ export default function App() {
         if (user) saveVault(k).catch(() => setSyncNote('Couldn’t save your keys to your account. They’re saved on this device.'))
       }} />}
       {viewer && <Viewer job={viewer} onClose={() => setViewer(null)} />}
-      <nav className="legal-links"><a href="/privacy.html">Privacy</a><a href="/terms.html">Terms</a></nav>
+      <nav className="legal-links"><a href="/privacy.html">Privacy</a><a href="/terms.html">Terms</a><a href="/brand">Brand</a></nav>
     </div>
   )
 }
