@@ -1,23 +1,46 @@
 # Clipeeze
 
-AI video and image studio. Bring your own Runware key: every visitor's key stays
-in their browser and is passed to Runware per request. The server never stores
-or logs it, and the app adds no fees.
+AI video and image studio that costs as little as possible.
 
-Models: Seedance 2.5 / 2.0, Veo 3.1, Kling 4.0 / 3.0, Wan 3.0, MiniMax, Grok Imagine,
-PixVerse, LTX, Ray, Nano Banana, Seedream, GPT Image, FLUX, Ideogram, Recraft, Qwen and more.
-Each request is validated against the model's official Runware JSON schema before it is sent.
+Live: https://clipeeze-production.up.railway.app
 
-## Run
+## Ways to generate, cheapest first
+
+| Option | Cost | What you need |
+|---|---|---|
+| **Free Flash** (Pollinations) | Free | Nothing. Small watermark, about one image per 45 s, max 768 px |
+| **FLUX Schnell Free** (Cloudflare Workers AI) | Free daily allowance (10,000 neurons/day) | A free Cloudflare account ID + Workers AI API token |
+| **My Mac** (Draw Things) | Free, unlimited | Clipeeze running on your Mac (see below) |
+| **Budget models** (Runware) | P-Image ~$0.003–0.004/image, P-Video from $0.005/s, Seedance 1.0 Pro Fast ~$0.01/s | Runware API key ($2 free credit with a business email) |
+| **Premium models** (Runware) | Seedance 2.5, Veo 3.1, Kling, Nano Banana… at API prices | Runware API key |
+
+Every key stays in the visitor's browser and is passed to the provider per request.
+The server never stores or logs keys and adds no fees. The studio shows an estimated
+price before each generation and the real cost afterwards.
+
+Money-saving features: Free/Budget/Premium filters, "Cheapest first" sorting,
+Draft mode (P-Video, P-Video 2, Seedance 2.5), and "Animate" to turn a free image into a video.
+
+## Free local images on your Mac
+
+1. Install **Draw Things** (free, Mac App Store) and download a model inside it,
+   e.g. FLUX.1 [schnell] or Z-Image Turbo.
+2. In Draw Things settings, turn on the **HTTP API server** (port 7860).
+3. Install Node.js LTS from nodejs.org.
+4. Double-click `start-on-mac.command` in this folder. Clipeeze opens at
+   http://localhost:3000 with a **My Mac (Draw Things)** model that costs nothing.
+
+## Run / develop
 
     npm ci && npm --prefix web ci
     npm run build
-    npm start        # http://localhost:3000
-
-Dev: `npm start` plus `npm --prefix web run dev`.
+    npm start                      # http://localhost:3000
+    DRAWTHINGS_URL=http://127.0.0.1:7860 npm start   # with local engine
 
 ## Models
 
 `scripts/build-catalog.mjs` builds `server/models.json` and `web/src/data/catalog.json`
-from Runware's model schemas (`scripts/runware-contracts.json`, taken from the MIT-licensed
-Open Higgsfield project). Edit the VIDEO / IMAGE lists there and run `npm run catalog`.
+from Runware's model schemas (`scripts/runware-contracts.json`, from the MIT-licensed
+Open Higgsfield project, see `scripts/OPEN-HIGGSFIELD-LICENSE`) and Runware's published
+prices (`scripts/runware-pricing.json`). Edit the VIDEO / IMAGE lists and run `npm run catalog`.
+Every request is validated against the model's official schema before it is sent.

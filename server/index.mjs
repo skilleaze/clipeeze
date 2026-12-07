@@ -21,7 +21,7 @@ app.use((req, res, next) => {
     "Referrer-Policy": "no-referrer",
     "X-Frame-Options": "DENY",
     "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
-    "Content-Security-Policy": "default-src 'self'; img-src 'self' data: blob: https:; media-src 'self' blob: https:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+    "Content-Security-Policy": "default-src 'self'; img-src 'self' data: blob: https:; media-src 'self' blob: https:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; connect-src 'self' data: blob: https://image.pollinations.ai; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
   });
   next();
 });
@@ -103,6 +103,7 @@ app.post("/api/generate", limit(30, 60_000), express.json({ limit: "30mb" }), as
     startImage: b.startImage || undefined, endImage: b.endImage || undefined,
     refImages: Array.isArray(b.refImages) && b.refImages.length ? b.refImages.slice(0, 6) : undefined,
     audio: typeof b.audio === "boolean" ? b.audio : undefined,
+    draft: b.draft === true,
     count: Number.isInteger(b.count) ? Math.max(1, Math.min(4, b.count)) : 1,
   };
   const taskUUID = randomUUID();
@@ -147,6 +148,61 @@ app.get("/api/task/:id", limit(240, 60_000), async (req, res) => {
   } catch { res.status(502).json({ error: "Couldn't reach Runware." }); }
 });
 
+// ---- Free engines -------------------------------------------------------
+const FREE_SIZES = { "1:1": [1024, 1024], "16:9": [1344, 768], "9:16": [768, 1344], "4:3": [1152, 864], "3:4": [864, 1152] };
+const LOCAL_URL = (process.env.DRAWTHINGS_URL || "").replace(/\/+$/, "");
+
+app.get("/api/config", (_req, res) => res.json({ local: !!LOCAL_URL }));
+
+// Cloudflare Workers AI: every Cloudflare account gets a free daily allowance.
+// The visitor's own account ID + token are used per request and never stored.
+app.post("/api/free/cloudflare", limit(20, 60_000), express.json({ limit: "16kb" }), async (req, res) => {
+  const token = req.get("x-cf-token")?.trim();
+  const accountId = typeof req.body?.accountId === "string" ? req.body.accountId.trim() : "";
+  const prompt = typeof req.body?.prompt === "string" ? req.body.prompt.trim().slice(0, 2048) : "";
+  if (!token || !/^[A-Za-z0-9_\-]{20,200}$/.test(token) || !/^[a-f0-9]{32}$/i.test(accountId))
+    return res.status(401).json({ error: "Add your free Cloudflare account ID and API token in Keys first." });
+  if (!prompt) return res.status(400).json({ error: "Describe the image you want." });
+  const ctrl = new AbortController(); const t = setTimeout(() => ctrl.abort(), 90_000);
+  try {
+    const r = await fetch(`https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/run/@cf/black-forest-labs/flux-1-schnell`, {
+      method: "POST", signal: ctrl.signal,
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt, steps: 8, seed: Math.floor(Math.random() * 2 ** 31) }),
+    });
+    const body = await r.json().catch(() => ({}));
+    if (!r.ok || !body?.result?.image) {
+      const msg = body?.errors?.[0]?.message || "";
+      if (r.status === 401 || r.status === 403) return res.status(401).json({ error: "Cloudflare rejected your account ID or token. Check the token has Workers AI permission." });
+      if (r.status === 429 || /neuron|limit|quota/i.test(msg)) return res.status(429).json({ error: "You've used today's free Cloudflare allowance. It resets daily (00:00 UTC)." });
+      return res.status(502).json({ error: msg ? `Cloudflare: ${msg.slice(0, 300)}` : "Cloudflare couldn't generate this image." });
+    }
+    res.json({ image: `data:image/jpeg;base64,${body.result.image}` });
+  } catch { res.status(502).json({ error: "Couldn't reach Cloudflare. Try again." }); }
+  finally { clearTimeout(t); }
+});
+
+// Local engine: Draw Things (or any A1111-compatible server) on the same Mac.
+// Only enabled when Clipeeze itself runs on that Mac with DRAWTHINGS_URL set.
+app.post("/api/free/local", limit(30, 60_000), express.json({ limit: "16kb" }), async (req, res) => {
+  if (!LOCAL_URL) return res.status(404).json({ error: "Local generation is only available when Clipeeze runs on your own computer." });
+  const prompt = typeof req.body?.prompt === "string" ? req.body.prompt.trim().slice(0, 4000) : "";
+  const [width, height] = FREE_SIZES[req.body?.aspect] || FREE_SIZES["1:1"];
+  if (!prompt) return res.status(400).json({ error: "Describe the image you want." });
+  const ctrl = new AbortController(); const t = setTimeout(() => ctrl.abort(), 15 * 60_000);
+  try {
+    const r = await fetch(`${LOCAL_URL}/sdapi/v1/txt2img`, {
+      method: "POST", signal: ctrl.signal, headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt, width, height, seed: Math.floor(Math.random() * 2 ** 31) }),
+    });
+    const body = await r.json().catch(() => ({}));
+    const img = Array.isArray(body.images) ? body.images[0] : null;
+    if (!r.ok || typeof img !== "string") return res.status(502).json({ error: "Draw Things didn't return an image. Check a model is loaded and the HTTP API server is on." });
+    res.json({ image: img.startsWith("data:") ? img : `data:image/png;base64,${img}` });
+  } catch { res.status(502).json({ error: "Couldn't reach Draw Things on this Mac. Open it and turn on its HTTP API server (port 7860)." }); }
+  finally { clearTimeout(t); }
+});
+
 app.use("/api", (_req, res) => res.status(404).json({ error: "Not found" }));
 
 const dist = path.join(here, "..", "web", "dist");
@@ -156,4 +212,4 @@ if (existsSync(dist)) {
 }
 
 const port = Number(process.env.PORT) || 3000;
-app.listen(port, "0.0.0.0", () => console.log(`Clipeeze listening on ${port}`));
+app.listen(port, process.env.HOST || "0.0.0.0", () => console.log(`Clipeeze listening on ${port}`));

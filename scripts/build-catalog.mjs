@@ -5,6 +5,12 @@ import { studioOptions } from "../server/resolver.mjs";
 
 const source = JSON.parse(readFileSync(new URL("./runware-contracts.json", import.meta.url), "utf8"));
 const byAir = Object.fromEntries(Object.values(source).map(c => [c.air, c]));
+const pricing = JSON.parse(readFileSync(new URL("./runware-pricing.json", import.meta.url), "utf8"));
+const SKIP = /video[- ]to[- ]video|motion|lora|reference video|edit|extend|lip|input|upscal/i;
+function ratesFor(air, kind) {
+  const unit = kind === "video" ? "durationSecond" : "output";
+  return (pricing[air] || []).filter(r => r.unit === unit && !SKIP.test(r.label || "")).map(r => ({ amount: r.amount, label: r.label || "" }));
+}
 
 // [air, display name, maker, tagline, badge]
 const VIDEO = [
@@ -24,7 +30,11 @@ const VIDEO = [
   ["xai:grok-imagine@video-1.5", "Grok Imagine 1.5", "xAI", "Fast, playful clips with audio", ""],
   ["pixverse:1@8", "PixVerse V6", "PixVerse", "Stylized social-ready clips", ""],
   ["lightricks:ltx@2.5-fast", "LTX 2.5 Fast", "Lightricks", "Very fast and very cheap", "Cheapest"],
-  ["luma:ray@3.2", "Ray 3.2", "Luma", "Smooth cinematic camera moves", ""],
+  ["luma:ray@3.2", "Ray 3.2", "Luma", "Smooth cinematic camera moves, 360p drafts from $0.012/s", "Budget"],
+  ["prunaai:p-video@0", "P-Video", "Pruna AI", "Ultra-cheap video, drafts from half a cent per second", "Cheapest"],
+  ["prunaai:p-video@2", "P-Video 2", "Pruna AI", "Better P-Video, still budget-priced, up to 20s", "Budget"],
+  ["bytedance:2@2", "Seedance 1.0 Pro Fast", "ByteDance", "Classic Seedance at a fraction of the price", "Budget"],
+  ["google:gemini@omni-flash-1.1", "Gemini Omni Flash", "Google", "Fast low-cost clips", ""],
 ];
 const IMAGE = [
   ["google:4@3", "Nano Banana 2", "Google", "Best all-rounder for edits and text", "Top"],
@@ -39,6 +49,9 @@ const IMAGE = [
   ["ideogram:4.5@0", "Ideogram 4.5", "Ideogram", "Posters, logos and text in images", ""],
   ["recraft:v4.1@0", "Recraft V4.1", "Recraft", "Design-grade illustration and branding", ""],
   ["alibaba:qwen-image@3.0", "Qwen Image 3.0", "Alibaba", "Strong text rendering, low price", "Value"],
+  ["prunaai:p-image@ideogram", "P-Image Ideogram", "Pruna AI", "Cheapest paid image — about a third of a cent", "Cheapest"],
+  ["prunaai:1@1", "P-Image", "Pruna AI", "Fast, sharp images for under half a cent", "Cheapest"],
+  ["recraft:v4.1@flash", "Recraft V4.1 Flash", "Recraft", "Budget design and illustration", "Budget"],
   ["runware:100@1", "FLUX.1 Schnell", "Black Forest Labs", "Near-free instant drafts", "Cheapest"],
   ["runware:z-image@turbo", "Z-Image Turbo", "Tongyi", "Ultra-cheap photoreal drafts", "Cheapest"],
 ];
@@ -53,7 +66,9 @@ for (const [kind, list] of [["video", VIDEO], ["image", IMAGE]]) {
     const opts = studioOptions(model);
     if (!Object.keys(opts.modes).length) { console.warn("no usable modes", air); continue; }
     schemas[id] = { id, air, kind, operation: c.operation, schema: c.schema };
-    models.push({ id, kind, name, maker, tagline, badge, docs: c.source, ...opts });
+    const rates = ratesFor(air, kind);
+    const from = rates.length ? Math.min(...rates.map(r => r.amount)) : null;
+    models.push({ id, provider: "runware", kind, name, maker, tagline, badge, docs: c.source, rates, from, ...opts });
     console.log(kind, name, Object.entries(opts.modes).map(([m, v]) => `${m}[${v.aspects.join(",")}|${v.tiers.join(",")}|${v.durations.join(",")}]`).join(" "), opts.audio ? "audio" : "");
   }
 }

@@ -1,52 +1,71 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { api, catalog, fileToDataUri, fixSettings, fmtCost, keyStore, loadJobs, saveJobs, isValid } from './lib'
-import type { Job, Kind, Model, ModeKey, Settings } from './lib'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { allModels, api, deleteMedia, estimate, fileToDataUri, fixSettings, fmtCost, getMedia, keyStore, loadJobs, pollinations, pollinationsWait, priceTag, putMedia, saveJobs, toDataUri } from './lib'
+import type { Job, Keys, Kind, Model, ModeKey, Settings } from './lib'
 
 type Tab = Kind | 'library'
 const ASPECT_ICON: Record<string, [number, number]> = { '16:9': [22, 12.4], '9:16': [12.4, 22], '1:1': [16, 16], '4:3': [20, 15], '3:4': [15, 20], '21:9': [24, 10.3] }
 
 export default function App() {
   const [tab, setTab] = useState<Tab>('video')
-  const [key, setKey] = useState(keyStore.get())
+  const [keys, setKeys] = useState<Keys>(keyStore.get())
   const [showKey, setShowKey] = useState(false)
+  const [local, setLocal] = useState(false)
   const [jobs, setJobs] = useState<Job[]>(loadJobs)
-  const [handoff, setHandoff] = useState<{ image: string; prompt: string } | null>(null)
+  const [handoff, setHandoff] = useState<string | null>(null)
   const [viewer, setViewer] = useState<Job | null>(null)
+  const models = useMemo(() => allModels(local), [local])
 
+  useEffect(() => { fetch('/api/config').then(r => r.json()).then(c => setLocal(!!c.local)).catch(() => {}) }, [])
   useEffect(() => { saveJobs(jobs) }, [jobs])
-  const update = (id: string, patch: Partial<Job>) => setJobs(js => js.map(j => j.id === id ? { ...j, ...patch } : j))
+  const update = useCallback((id: string, patch: Partial<Job>) => setJobs(js => js.map(j => j.id === id ? { ...j, ...patch } : j)), [])
 
-  // Poll unfinished jobs (also resumes after a reload).
-  const keyRef = useRef(key); keyRef.current = key
+  const keyRef = useRef(keys); keyRef.current = keys
+  const jobsRef = useRef(jobs); jobsRef.current = jobs
   useEffect(() => {
     const t = setInterval(async () => {
-      const pending = jobsRef.current.filter(j => j.status === 'processing' && j.taskUUID)
-      for (const j of pending) {
-        if (!keyRef.current) return
+      for (const j of jobsRef.current.filter(j => j.status === 'processing' && j.taskUUID)) {
+        const key = keyRef.current.runware
+        if (!key) return
         if (Date.now() - j.createdAt > 45 * 60_000) { update(j.id, { status: 'error', error: 'Timed out waiting for the provider.' }); continue }
         try {
-          const r = await api<{ status: string; outputs: Job['outputs']; error?: string }>(`/api/task/${j.taskUUID}`, keyRef.current)
+          const r = await api<{ status: string; outputs: Job['outputs']; error?: string }>(`/api/task/${j.taskUUID}`, { 'x-runware-key': key })
           if (r.status === 'success') update(j.id, { status: 'success', outputs: r.outputs })
           else if (r.status === 'error') update(j.id, { status: 'error', error: r.error })
-          else if (r.outputs?.length) update(j.id, { outputs: r.outputs })
-        } catch { /* transient; try again next tick */ }
+        } catch { /* transient */ }
       }
     }, 4000)
     return () => clearInterval(t)
-  }, [])
-  const jobsRef = useRef(jobs); jobsRef.current = jobs
+  }, [update])
 
-  const submit = async (job: Job, body: Record<string, unknown>) => {
-    if (!key) { setShowKey(true); return }
+  const submit = async (job: Job, model: Model, body: Record<string, unknown>) => {
+    const k = keyRef.current
+    if (model.provider === 'runware' && !k.runware) { setShowKey(true); return }
+    if (model.provider === 'cloudflare' && (!k.cfToken || !k.cfAccount)) { setShowKey(true); return }
     setJobs(js => [job, ...js])
     try {
-      const r = await api<{ taskUUID: string; outputs: Job['outputs'] }>('/api/generate', key, { method: 'POST', body: JSON.stringify(body) })
-      update(job.id, { taskUUID: r.taskUUID, status: r.outputs.length ? 'success' : 'processing', outputs: r.outputs })
+      if (model.provider === 'runware') {
+        const r = await api<{ taskUUID: string; outputs: Job['outputs'] }>('/api/generate', { 'x-runware-key': k.runware }, { method: 'POST', body: JSON.stringify(body) })
+        update(job.id, { taskUUID: r.taskUUID, status: r.outputs.length ? 'success' : 'processing', outputs: r.outputs })
+      } else if (model.provider === 'pollinations') {
+        if (pollinationsWait()) update(job.id, { status: 'processing' })
+        const url = await pollinations(String(body.prompt), job.aspect, job.id)
+        update(job.id, { status: 'success', outputs: [{ url, cost: 0 }] })
+      } else {
+        update(job.id, { status: 'processing' })
+        const path = model.provider === 'cloudflare' ? '/api/free/cloudflare' : '/api/free/local'
+        const headers: Record<string, string> = model.provider === 'cloudflare' ? { 'x-cf-token': k.cfToken } : {}
+        const r = await api<{ image: string }>(path, headers, { method: 'POST', body: JSON.stringify({ ...body, accountId: k.cfAccount }) })
+        const ref = await putMedia(job.id, r.image)
+        update(job.id, { status: 'success', outputs: [{ url: ref, cost: 0 }] })
+      }
     } catch (e) { update(job.id, { status: 'error', error: (e as Error).message }) }
   }
 
+  const remove = (j: Job) => { j.outputs.forEach(o => deleteMedia(o.url)); setJobs(js => js.filter(x => x.id !== j.id)) }
   const visible = tab === 'library' ? jobs : jobs.filter(j => j.kind === tab)
   const spent = jobs.reduce((s, j) => s + j.outputs.reduce((a, o) => a + (o.cost ?? 0), 0), 0)
+  const freeCount = jobs.filter(j => j.status === 'success' && j.provider && j.provider !== 'runware').length
+  const anyKey = !!(keys.runware || keys.cfToken)
 
   return (
     <div className="app">
@@ -58,25 +77,23 @@ export default function App() {
           ))}
         </nav>
         <div className="top-right">
-          {spent > 0 && <span className="spent" title="Total provider cost of generations on this device">Spent {fmtCost(spent)}</span>}
-          <button className={`keybtn ${key ? 'ok' : ''}`} onClick={() => setShowKey(true)}>
-            <span className="dot" />{key ? 'Key connected' : 'Connect key'}
-          </button>
+          {(spent > 0 || freeCount > 0) && <span className="spent" title="Provider costs of generations on this device">Spent {spent > 0 ? fmtCost(spent) : '$0'}{freeCount ? ` · ${freeCount} free` : ''}</span>}
+          <button className={`keybtn ${anyKey ? 'ok' : ''}`} onClick={() => setShowKey(true)}><span className="dot" />{anyKey ? 'Keys' : 'Connect keys'}</button>
         </div>
       </header>
 
       <main className="feed-wrap">
-        {visible.length === 0 ? <Hero kind={tab === 'image' ? 'image' : 'video'} hasKey={!!key} onKey={() => setShowKey(true)} /> : (
+        {visible.length === 0 ? <Hero kind={tab === 'image' ? 'image' : 'video'} hasKey={anyKey} onKey={() => setShowKey(true)} onFree={() => setTab('image')} models={models} /> : (
           <div className="feed">
-            {visible.map(j => <Card key={j.id} job={j} onOpen={() => setViewer(j)}
-              onRemove={() => setJobs(js => js.filter(x => x.id !== j.id))}
-              onAnimate={url => { setHandoff({ image: url, prompt: '' }); setTab('video') }} />)}
+            {visible.map(j => <Card key={j.id} job={j} onOpen={() => setViewer(j)} onRemove={() => remove(j)}
+              onAnimate={async url => { try { setHandoff(await toDataUri(url)); setTab('video') } catch { /* gone */ } }} />)}
           </div>
         )}
       </main>
 
-      {tab !== 'library' && <Composer kind={tab} key={tab} onSubmit={submit} handoff={tab === 'video' ? handoff : null} clearHandoff={() => setHandoff(null)} />}
-      {showKey && <KeyModal current={key} onClose={() => setShowKey(false)} onSave={(k, remember) => { keyStore.set(k, remember); setKey(k); setShowKey(false) }} />}
+      {tab !== 'library' && <Composer kind={tab} key={tab} models={models.filter(m => m.kind === tab)} keys={keys} onSubmit={submit}
+        handoff={tab === 'video' ? handoff : null} clearHandoff={() => setHandoff(null)} />}
+      {showKey && <KeyModal current={keys} onClose={() => setShowKey(false)} onSave={(k, remember) => { keyStore.set(k, remember); setKeys(k); setShowKey(false) }} />}
       {viewer && <Viewer job={viewer} onClose={() => setViewer(null)} />}
     </div>
   )
@@ -86,38 +103,54 @@ function Logo() {
   return <svg width="26" height="26" viewBox="0 0 64 64" aria-hidden><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#FF6A3D" /><stop offset="1" stopColor="#B44DFF" /></linearGradient></defs><path d="M22 14 L52 32 L22 50 Z" fill="url(#lg)" /><rect x="10" y="14" width="6" height="36" rx="3" fill="url(#lg)" /></svg>
 }
 
-function Hero({ kind, hasKey, onKey }: { kind: Kind; hasKey: boolean; onKey: () => void }) {
-  const picks = catalog.filter(m => m.kind === kind).slice(0, 8)
+function Hero({ kind, hasKey, onKey, onFree, models }: { kind: Kind; hasKey: boolean; onKey: () => void; onFree: () => void; models: Model[] }) {
+  const picks = models.filter(m => m.kind === kind && m.provider === 'runware').slice(0, 8)
   return (
     <section className="hero">
       <div className="hero-glow" />
-      <p className="eyebrow">No subscription · No markup · Pay providers directly</p>
-      <h1>{kind === 'video' ? <>Direct cinematic AI video<br />with the world's best models</> : <>Create stunning AI images<br />in seconds</>}</h1>
-      <p className="sub">Seedance 2.5, Veo 3.1, Kling, Wan, Nano Banana, FLUX and more — in one studio. Connect your own Runware key and pay only API prices for what you make.</p>
-      {!hasKey && <button className="cta" onClick={onKey}>Connect your key to start</button>}
+      <p className="eyebrow">Free image models · No subscription · No markup</p>
+      <h1>{kind === 'video' ? <>Direct cinematic AI video<br />with the world's best models</> : <>Create AI images<br />free, or for fractions of a cent</>}</h1>
+      <p className="sub">{kind === 'video'
+        ? 'Seedance 2.5, Veo 3.1, Kling, Wan and budget models from half a cent per second. Connect your own Runware key and pay only API prices.'
+        : 'Start free with no signup, use your free Cloudflare allowance or your own Mac — or pick premium models like Nano Banana and FLUX when it matters.'}</p>
+      <div className="cta-row">
+        {kind === 'video' ? <button className="cta" onClick={onKey}>{hasKey ? 'Manage keys' : 'Connect your key to start'}</button>
+          : <button className="cta" onClick={() => document.querySelector<HTMLTextAreaElement>('textarea')?.focus()}>Make a free image now</button>}
+        {kind === 'video' && <button className="ghost big" onClick={onFree}>Try free images first</button>}
+      </div>
       <div className="model-strip">
-        {picks.map((m, i) => <div className="chipcard" key={m.id} style={{ ['--i' as string]: i }}><b>{m.name}</b><span>{m.maker}</span></div>)}
+        {picks.map((m, i) => <div className="chipcard" key={m.id} style={{ ['--i' as string]: i }}><b>{m.name}</b><span>{priceTag(m)}</span></div>)}
       </div>
     </section>
   )
 }
 
+function useMediaUrl(url?: string) {
+  const [resolved, setResolved] = useState<string | undefined>(url?.startsWith('idb:') ? undefined : url)
+  useEffect(() => {
+    if (!url?.startsWith('idb:')) { setResolved(url); return }
+    let obj: string | undefined
+    getMedia(url).then(b => { if (b) { obj = URL.createObjectURL(b); setResolved(obj) } })
+    return () => { if (obj) URL.revokeObjectURL(obj) }
+  }, [url])
+  return resolved
+}
+
 function Card({ job, onOpen, onRemove, onAnimate }: { job: Job; onOpen: () => void; onRemove: () => void; onAnimate: (url: string) => void }) {
-  const [w, h] = (job.aspect || '16:9').split(':').map(Number)
+  const [w, h] = (job.aspect || '1:1').split(':').map(Number)
   const out = job.outputs[0]
+  const src = useMediaUrl(out?.url)
   const cost = job.outputs.reduce((a, o) => a + (o.cost ?? 0), 0)
   const elapsed = useElapsed(job.status === 'processing' || job.status === 'submitting' ? job.createdAt : null)
   return (
     <article className={`card ${job.status}`}>
       <div className="media" style={{ aspectRatio: `${w} / ${h}` }} onClick={() => out && onOpen()}>
-        {job.status === 'success' && out ? (
-          job.kind === 'video'
-            ? <video src={out.url} muted loop playsInline autoPlay preload="metadata" />
-            : <img src={out.url} alt={job.prompt} loading="lazy" />
+        {job.status === 'success' && src ? (
+          job.kind === 'video' ? <video src={src} muted loop playsInline autoPlay preload="metadata" /> : <img src={src} alt={job.prompt} loading="lazy" />
         ) : job.status === 'error' ? (
           <div className="state err"><b>Failed</b><span>{job.error}</span></div>
         ) : (
-          <div className="state busy"><div className="shimmer" /><b>{job.status === 'submitting' ? 'Sending…' : 'Generating…'}</b><span>{elapsed}{job.kind === 'video' ? ' · videos take 1–5 min' : ''}</span></div>
+          <div className="state busy"><div className="shimmer" /><b>{job.status === 'submitting' ? 'Sending…' : 'Generating…'}</b><span>{elapsed}{job.kind === 'video' ? ' · videos take 1–5 min' : job.provider === 'pollinations' ? ' · free queue' : ''}</span></div>
         )}
         {job.outputs.length > 1 && <span className="count">{job.outputs.length}</span>}
       </div>
@@ -126,10 +159,10 @@ function Card({ job, onOpen, onRemove, onAnimate }: { job: Job; onOpen: () => vo
         <div className="row">
           <span className="tag">{job.modelName}</span>
           {[job.aspect, job.tier, job.duration ? `${job.duration}s` : null].filter(Boolean).map(t => <span key={t} className="tag dim">{t}</span>)}
-          {cost > 0 && <span className="tag cost">{fmtCost(cost)}</span>}
+          {job.status === 'success' && <span className={`tag ${cost > 0 ? 'cost' : 'free'}`}>{cost > 0 ? fmtCost(cost) : 'Free'}</span>}
           <span className="spacer" />
-          {out && job.kind === 'image' && <button className="ic" title="Animate this image" onClick={() => onAnimate(out.url)}>▶ Animate</button>}
-          {out && <a className="ic" href={out.url} target="_blank" rel="noreferrer" download>↓</a>}
+          {out && src && job.kind === 'image' && <button className="ic" title="Animate this image" onClick={() => onAnimate(out.url)}>▶ Animate</button>}
+          {src && <a className="ic" href={src} target="_blank" rel="noreferrer" download={`clipeeze-${job.id.slice(0, 8)}`}>↓</a>}
           <button className="ic" title="Remove" onClick={onRemove}>✕</button>
         </div>
       </div>
@@ -145,9 +178,9 @@ function useElapsed(since: number | null) {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
 }
 
-function Composer({ kind, onSubmit, handoff, clearHandoff }: { kind: Kind; onSubmit: (j: Job, b: Record<string, unknown>) => void; handoff: { image: string } | null; clearHandoff: () => void }) {
-  const models = useMemo(() => catalog.filter(m => m.kind === kind), [kind])
-  const [modelId, setModelId] = useState(() => localStorage.getItem(`clipeeze.model.${kind}`) || models[0].id)
+function Composer({ kind, models, keys, onSubmit, handoff, clearHandoff }: { kind: Kind; models: Model[]; keys: Keys; onSubmit: (j: Job, m: Model, b: Record<string, unknown>) => void; handoff: string | null; clearHandoff: () => void }) {
+  const defaultId = () => localStorage.getItem(`clipeeze.model.${kind}`) || (kind === 'image' && !keys.runware ? 'free-pollinations' : models.find(m => m.provider === 'runware')!.id)
+  const [modelId, setModelId] = useState(defaultId)
   const model = models.find(m => m.id === modelId) || models[0]
   const [picker, setPicker] = useState(false)
   const [prompt, setPrompt] = useState('')
@@ -155,11 +188,12 @@ function Composer({ kind, onSubmit, handoff, clearHandoff }: { kind: Kind; onSub
   const [end, setEnd] = useState<string | null>(null)
   const [refs, setRefs] = useState<string[]>([])
   const [audio, setAudio] = useState(true)
+  const [draft, setDraft] = useState(false)
   const [count, setCount] = useState(1)
   const [err, setErr] = useState('')
   const [s, setS] = useState<Settings>({ aspect: kind === 'video' ? '16:9' : '1:1', tier: null, duration: null })
 
-  useEffect(() => { if (handoff) { setStart(handoff.image); clearHandoff() } }, [handoff, clearHandoff])
+  useEffect(() => { if (handoff) { setStart(handoff); clearHandoff() } }, [handoff, clearHandoff])
   useEffect(() => { localStorage.setItem(`clipeeze.model.${kind}`, model.id) }, [kind, model.id])
 
   const modeKey: ModeKey = kind === 'image' ? (refs.length ? 'ref' : 'text') : start && end ? 'startEnd' : start ? 'start' : 'text'
@@ -169,26 +203,27 @@ function Composer({ kind, onSubmit, handoff, clearHandoff }: { kind: Kind; onSub
   const supportsRefs = kind === 'image' && !!model.modes.ref
   const settings = useMemo(() => fixSettings(mode, s), [mode, s])
   const set = (k: keyof Settings, v: string | number) => setS(fixSettings(mode, { ...settings, [k]: v } as Settings, k))
+  const useDraft = !!model.draft && draft
+  const est = estimate(model, settings, { audio: model.audio ? audio : undefined, draft: useDraft, count: kind === 'image' ? count : 1 })
 
   const upload = async (f: File | undefined, apply: (d: string) => void) => {
     if (!f) return
     setErr('')
     try { apply(await fileToDataUri(f)) } catch (e) { setErr((e as Error).message) }
   }
-
   const go = () => {
     if (!prompt.trim() && !start && !refs.length) { setErr('Describe what you want to create.'); return }
+    if (model.provider !== 'runware' && !prompt.trim()) { setErr('Describe the image you want.'); return }
     setErr('')
     const effStart = supportsStart ? start : null, effEnd = supportsEnd ? end : null
     const job: Job = {
-      id: crypto.randomUUID(), kind, modelId: model.id, modelName: model.name, prompt: prompt.trim(),
-      aspect: settings.aspect, tier: settings.tier, duration: settings.duration,
-      status: 'submitting', outputs: [], createdAt: Date.now(), startImage: effStart || undefined,
+      id: crypto.randomUUID(), kind, provider: model.provider, modelId: model.id, modelName: model.name, prompt: prompt.trim(),
+      aspect: settings.aspect, tier: settings.tier, duration: settings.duration, status: 'submitting', outputs: [], createdAt: Date.now(),
     }
-    onSubmit(job, {
+    onSubmit(job, model, {
       modelId: model.id, prompt: prompt.trim(), aspect: settings.aspect, tier: settings.tier, duration: settings.duration ?? undefined,
       startImage: effStart || undefined, endImage: effEnd || undefined, refImages: supportsRefs && refs.length ? refs : undefined,
-      audio: model.audio ? audio : undefined, count: kind === 'image' ? count : 1,
+      audio: model.audio ? audio : undefined, draft: useDraft || undefined, count: kind === 'image' ? count : 1,
     })
   }
 
@@ -201,7 +236,7 @@ function Composer({ kind, onSubmit, handoff, clearHandoff }: { kind: Kind; onSub
             {start && <Slot label="End frame" img={end} disabled={!supportsEnd} onFile={f => upload(f, setEnd)} onClear={() => setEnd(null)} />}
           </> : <>
             {refs.map((r, i) => <Slot key={i} label="Reference" img={r} onFile={() => {}} onClear={() => setRefs(rs => rs.filter((_, x) => x !== i))} />)}
-            {refs.length < Math.max(model.maxRefs, 0) && <Slot label={refs.length ? 'Add' : 'Reference'} img={null} disabled={!supportsRefs} onFile={f => upload(f, d => setRefs(rs => [...rs, d]))} onClear={() => {}} />}
+            {refs.length < Math.max(model.maxRefs, 1) && <Slot label={refs.length ? 'Add' : 'Reference'} img={null} disabled={!supportsRefs} onFile={f => upload(f, d => setRefs(rs => [...rs, d]))} onClear={() => {}} />}
           </>}
         </div>
         <div className="main-col">
@@ -209,15 +244,17 @@ function Composer({ kind, onSubmit, handoff, clearHandoff }: { kind: Kind; onSub
             onChange={e => setPrompt(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) go() }} rows={2} />
           <div className="controls">
             <button className="model-pill" onClick={() => setPicker(true)}>
-              <span className="mdot" />{model.name}<span className="caret">▾</span>
+              <span className={`mdot ${model.provider !== 'runware' ? 'free' : ''}`} />{model.name}<span className="caret">▾</span>
             </button>
-            {mode.aspects.length > 0 && <Menu label={<><AspectIcon a={settings.aspect!} />{settings.aspect}</>} options={mode.aspects} value={settings.aspect!} onPick={v => set('aspect', v)} disabledFn={v => !isValid(mode, { ...settings, aspect: v }) && !mode.aspects.includes(v)} render={v => <><AspectIcon a={v} />{v}</>} />}
+            {mode.aspects.length > 0 && <Menu label={<><AspectIcon a={settings.aspect!} />{settings.aspect}</>} options={mode.aspects} value={settings.aspect!} onPick={v => set('aspect', v)} render={v => <><AspectIcon a={v} />{v}</>} />}
             {mode.aspects.length === 0 && start && <span className="hint">Aspect follows your image</span>}
             {mode.tiers.length > 0 && <Menu label={settings.tier!} options={mode.tiers} value={settings.tier!} onPick={v => set('tier', v)} />}
             {mode.durations.length > 0 && <Menu label={`${settings.duration}s`} options={mode.durations.map(String)} value={String(settings.duration)} onPick={v => set('duration', Number(v))} render={v => `${v}s`} />}
             {model.audio && <button className={`toggle ${audio ? 'on' : ''}`} onClick={() => setAudio(a => !a)}>♪ Audio {audio ? 'on' : 'off'}</button>}
+            {model.draft && <button className={`toggle ${draft ? 'on' : ''}`} title="Low-cost preview render" onClick={() => setDraft(d => !d)}>✎ Draft {draft ? 'on' : 'off'}</button>}
             {kind === 'image' && model.maxCount > 1 && <Menu label={`×${count}`} options={['1', '2', '3', '4'].slice(0, model.maxCount)} value={String(count)} onPick={v => setCount(Number(v))} render={v => `×${v}`} />}
             <span className="spacer" />
+            <span className={`est ${est === 0 ? 'free' : ''}`} title="Estimate from the provider's published price list">{est === 0 ? 'Free' : est == null ? '' : `≈ ${fmtCost(est)}`}</span>
             <button className="generate" onClick={go}>Generate <span>⌘↵</span></button>
           </div>
           {err && <p className="err-line">{err}</p>}
@@ -233,7 +270,7 @@ function AspectIcon({ a }: { a: string }) {
   return <span className="aspect-ic"><span style={{ width: w * 0.7, height: h * 0.7 }} /></span>
 }
 
-function Menu({ label, options, value, onPick, render, disabledFn }: { label: React.ReactNode; options: string[]; value: string; onPick: (v: string) => void; render?: (v: string) => React.ReactNode; disabledFn?: (v: string) => boolean }) {
+function Menu({ label, options, value, onPick, render }: { label: React.ReactNode; options: string[]; value: string; onPick: (v: string) => void; render?: (v: string) => React.ReactNode }) {
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -245,7 +282,7 @@ function Menu({ label, options, value, onPick, render, disabledFn }: { label: Re
     <div className="menu" ref={ref}>
       <button className="chip" onClick={() => setOpen(o => !o)}>{label}</button>
       {open && <div className="pop">{options.map(o => (
-        <button key={o} className={o === value ? 'sel' : ''} disabled={disabledFn?.(o)} onClick={() => { onPick(o); setOpen(false) }}>{render ? render(o) : o}</button>
+        <button key={o} className={o === value ? 'sel' : ''} onClick={() => { onPick(o); setOpen(false) }}>{render ? render(o) : o}</button>
       ))}</div>}
     </div>
   )
@@ -263,69 +300,111 @@ function Slot({ label, img, disabled, onFile, onClear }: { label: string; img: s
   )
 }
 
+type Filter = 'all' | 'free' | 'budget' | 'premium'
 function ModelPicker({ models, current, onPick, onClose }: { models: Model[]; current: string; onPick: (id: string) => void; onClose: () => void }) {
   const [q, setQ] = useState('')
-  const shown = models.filter(m => `${m.name} ${m.maker} ${m.tagline}`.toLowerCase().includes(q.toLowerCase()))
+  const [filter, setFilter] = useState<Filter>('all')
+  const [sort, setSort] = useState<'featured' | 'price'>('featured')
+  const kind = models[0]?.kind
+  const budgetMax = kind === 'video' ? 0.04 : 0.01
+  let shown = models.filter(m => `${m.name} ${m.maker} ${m.tagline}`.toLowerCase().includes(q.toLowerCase()))
+  if (filter === 'free') shown = shown.filter(m => m.provider !== 'runware')
+  if (filter === 'budget') shown = shown.filter(m => m.provider === 'runware' && m.from != null && m.from <= budgetMax)
+  if (filter === 'premium') shown = shown.filter(m => m.provider === 'runware' && (m.from == null || m.from > budgetMax))
+  if (sort === 'price') shown = [...shown].sort((a, b) => (a.provider === 'runware' ? a.from ?? 99 : -1) - (b.provider === 'runware' ? b.from ?? 99 : -1))
+  const filters: Filter[] = kind === 'image' ? ['all', 'free', 'budget', 'premium'] : ['all', 'budget', 'premium']
   return (
     <div className="overlay" onClick={onClose}>
       <div className="modal picker" onClick={e => e.stopPropagation()}>
         <div className="modal-head"><h3>Choose a model</h3><input autoFocus placeholder="Search models…" value={q} onChange={e => setQ(e.target.value)} /><button className="x" onClick={onClose}>✕</button></div>
+        <div className="filters">
+          {filters.map(f => <button key={f} className={filter === f ? 'on' : ''} onClick={() => setFilter(f)}>{f === 'all' ? 'All' : f === 'free' ? 'Free' : f === 'budget' ? (kind === 'video' ? 'Budget (≤ 4¢/s)' : 'Budget (≤ 1¢)') : 'Premium'}</button>)}
+          <span className="spacer" />
+          <button className={sort === 'price' ? 'on' : ''} onClick={() => setSort(s => s === 'price' ? 'featured' : 'price')}>↑ Cheapest first</button>
+        </div>
         <div className="grid">
           {shown.map(m => {
             const opts = Object.values(m.modes)
             const durs = [...new Set(opts.flatMap(o => o!.durations))]
             const tiers = [...new Set(opts.flatMap(o => o!.tiers))]
             return (
-              <button key={m.id} className={`mcard ${m.id === current ? 'sel' : ''}`} onClick={() => onPick(m.id)}>
+              <button key={m.id} className={`mcard ${m.id === current ? 'sel' : ''} ${m.provider !== 'runware' ? 'isfree' : ''}`} onClick={() => onPick(m.id)}>
                 <div className="mtop"><b>{m.name}</b>{m.badge && <span className={`badge b-${m.badge.toLowerCase()}`}>{m.badge}</span>}</div>
                 <span className="maker">{m.maker}</span>
                 <p>{m.tagline}</p>
                 <div className="mfeat">
+                  <span className={`price ${m.provider !== 'runware' ? 'free' : ''}`}>{priceTag(m)}</span>
                   {tiers.length > 0 && <span>{tiers[tiers.length - 1]} max</span>}
                   {durs.length > 0 && <span>up to {Math.max(...durs)}s</span>}
                   {m.audio && <span>audio</span>}
+                  {m.draft && <span>draft mode</span>}
                   {m.modes.start && <span>image→video</span>}
                   {m.modes.ref && <span>edit / refs</span>}
                 </div>
               </button>
             )
           })}
+          {!shown.length && <p className="fine">No models match.</p>}
         </div>
-        <p className="fine">Prices are set by each provider and charged to your own Runware account. Draft with Fast/Mini/Lite models, then render finals with the top models.</p>
+        <p className="fine">Paid models are charged by the provider to your own Runware account at their published API price. Tip: draft on Budget models, then render your final take on a Premium one.</p>
       </div>
     </div>
   )
 }
 
-function KeyModal({ current, onClose, onSave }: { current: string; onClose: () => void; onSave: (k: string, remember: boolean) => void }) {
-  const [k, setK] = useState(current)
-  const [remember, setRemember] = useState(current ? keyStore.remembered() : true)
-  const [state, setState] = useState<'idle' | 'checking' | 'error'>('idle')
+function KeyModal({ current, onClose, onSave }: { current: Keys; onClose: () => void; onSave: (k: Keys, remember: boolean) => void }) {
+  const [k, setK] = useState<Keys>(current)
+  const [remember, setRemember] = useState(current.runware || current.cfToken ? keyStore.remembered() : true)
+  const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState('')
   const save = async () => {
-    const v = k.trim()
-    if (!v) { onSave('', false); return }
-    setState('checking'); setMsg('')
-    try { await api('/api/key/check', v, { method: 'POST', body: '{}' }); onSave(v, remember) }
-    catch (e) { setState('error'); setMsg((e as Error).message) }
+    const next = { runware: k.runware.trim(), cfToken: k.cfToken.trim(), cfAccount: k.cfAccount.trim() }
+    setMsg('')
+    if ((next.cfToken && !next.cfAccount) || (!next.cfToken && next.cfAccount)) { setMsg('Cloudflare needs both the account ID and the API token.'); return }
+    if (next.cfAccount && !/^[a-f0-9]{32}$/i.test(next.cfAccount)) { setMsg('That Cloudflare account ID should be 32 letters/numbers (find it on your Cloudflare dashboard).'); return }
+    if (next.runware && next.runware !== current.runware) {
+      setBusy(true)
+      try { await api('/api/key/check', { 'x-runware-key': next.runware }, { method: 'POST', body: '{}' }) }
+      catch (e) { setBusy(false); setMsg((e as Error).message); return }
+      setBusy(false)
+    }
+    onSave(next, remember)
   }
   return (
     <div className="overlay" onClick={onClose}>
       <div className="modal keymodal" onClick={e => e.stopPropagation()}>
-        <div className="modal-head"><h3>Connect your Runware key</h3><button className="x" onClick={onClose}>✕</button></div>
-        <ol className="steps">
-          <li>Create a free account at <a href="https://runware.ai" target="_blank" rel="noreferrer">runware.ai</a> and add a small balance.</li>
-          <li>Open <b>API Keys</b> in the Runware dashboard and create a key.</li>
-          <li>Paste it below. One key unlocks every model in Clipeeze.</li>
-        </ol>
-        <input className="keyinput" type="password" autoComplete="off" spellCheck={false} placeholder="Paste your Runware API key" value={k} onChange={e => { setK(e.target.value); setState('idle') }} onKeyDown={e => e.key === 'Enter' && save()} />
+        <div className="modal-head"><h3>Your keys</h3><button className="x" onClick={onClose}>✕</button></div>
+        <p className="fine top0">“Free Flash” images need no key at all. Add keys to unlock more.</p>
+
+        <section className="keysec">
+          <h4>Runware <span className="pill">All premium & budget models</span></h4>
+          <ol className="steps">
+            <li>Sign up at <a href="https://runware.ai" target="_blank" rel="noreferrer">runware.ai</a> — a business email gets <b>$2 free credit</b>.</li>
+            <li>Create a key under <b>API Keys</b> and paste it here.</li>
+          </ol>
+          <input className="keyinput" type="password" autoComplete="off" spellCheck={false} placeholder="Runware API key" value={k.runware} onChange={e => setK({ ...k, runware: e.target.value })} />
+        </section>
+
+        <section className="keysec">
+          <h4>Cloudflare <span className="pill free">Free FLUX images every day</span></h4>
+          <ol className="steps">
+            <li>Create a free account at <a href="https://dash.cloudflare.com/sign-up" target="_blank" rel="noreferrer">cloudflare.com</a> (no card needed).</li>
+            <li>Copy your <b>Account ID</b> (dashboard → Workers & Pages, right side).</li>
+            <li>Create an API token at <a href="https://dash.cloudflare.com/profile/api-tokens" target="_blank" rel="noreferrer">API Tokens</a> → Create Token → use the <b>Workers AI</b> template.</li>
+          </ol>
+          <div className="two">
+            <input className="keyinput" autoComplete="off" spellCheck={false} placeholder="Account ID" value={k.cfAccount} onChange={e => setK({ ...k, cfAccount: e.target.value })} />
+            <input className="keyinput" type="password" autoComplete="off" spellCheck={false} placeholder="Workers AI API token" value={k.cfToken} onChange={e => setK({ ...k, cfToken: e.target.value })} />
+          </div>
+        </section>
+
         <label className="check"><input type="checkbox" checked={remember} onChange={e => setRemember(e.target.checked)} /> Remember on this device</label>
         {msg && <p className="err-line">{msg}</p>}
-        <div className="privacy">🔒 Your key stays in this browser. Clipeeze passes it to Runware for each request and never stores or logs it. You pay Runware directly — Clipeeze adds no fees.</div>
+        <div className="privacy">🔒 Keys stay in this browser. Clipeeze passes them to the provider for each request and never stores or logs them. You pay providers directly — Clipeeze adds no fees.</div>
         <div className="modal-actions">
-          {current && <button className="ghost" onClick={() => onSave('', false)}>Disconnect</button>}
+          {(current.runware || current.cfToken) && <button className="ghost" onClick={() => onSave({ runware: '', cfToken: '', cfAccount: '' }, false)}>Remove all keys</button>}
           <span className="spacer" />
-          <button className="generate" onClick={save} disabled={state === 'checking'}>{state === 'checking' ? 'Checking…' : 'Save key'}</button>
+          <button className="generate" onClick={save} disabled={busy}>{busy ? 'Checking…' : 'Save'}</button>
         </div>
       </div>
     </div>
@@ -334,19 +413,19 @@ function KeyModal({ current, onClose, onSave }: { current: string; onClose: () =
 
 function Viewer({ job, onClose }: { job: Job; onClose: () => void }) {
   const [i, setI] = useState(0)
-  const out = job.outputs[i]
+  const src = useMediaUrl(job.outputs[i]?.url)
   useEffect(() => { const h = (e: KeyboardEvent) => e.key === 'Escape' && onClose(); window.addEventListener('keydown', h); return () => window.removeEventListener('keydown', h) }, [onClose])
   return (
     <div className="overlay viewer" onClick={onClose}>
       <div className="viewer-body" onClick={e => e.stopPropagation()}>
-        {job.kind === 'video' ? <video src={out.url} controls autoPlay loop playsInline /> : <img src={out.url} alt={job.prompt} />}
+        {src && (job.kind === 'video' ? <video src={src} controls autoPlay loop playsInline /> : <img src={src} alt={job.prompt} />)}
         <div className="viewer-meta">
           <p>{job.prompt}</p>
           <div className="row">
             <span className="tag">{job.modelName}</span>
             {job.outputs.length > 1 && job.outputs.map((_, x) => <button key={x} className={`tag ${x === i ? 'cost' : 'dim'}`} onClick={() => setI(x)}>{x + 1}</button>)}
             <span className="spacer" />
-            <a className="generate small" href={out.url} target="_blank" rel="noreferrer" download>Download</a>
+            {src && <a className="generate small" href={src} target="_blank" rel="noreferrer" download={`clipeeze-${job.id.slice(0, 8)}`}>Download</a>}
             <button className="ghost" onClick={onClose}>Close</button>
           </div>
           <p className="fine">Provider links can expire — download anything you want to keep.</p>

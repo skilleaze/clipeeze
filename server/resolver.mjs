@@ -107,12 +107,14 @@ export function buildTask(model, choice, taskUUID) {
   sizeVariants.push({});
 
   const audioVariants = typeof choice.audio === "boolean" ? [...audioPatches(model, choice.audio), {}] : [{}];
+  const draft = choice.draft && props.settings?.properties?.draft ? { settings: { draft: true } } : null;
   const validate = validator(model);
   for (const size of sizeVariants) for (const audio of audioVariants) {
     const task = deepMerge(deepMerge(structuredClone(base), size), audio);
+    if (draft) deepMerge(task, draft);
     if (validate(task)) return { task, honored: { aspect: "width" in size, tier: "width" in size || "resolution" in size } };
   }
-  return { error: "This combination isn't supported by this model. Try another duration, quality or aspect ratio." };
+  return { error: choice.draft ? "Draft mode doesn't support these settings here (Seedance 2.5 drafts need 480p). Try 480p or turn Draft off." : "This combination isn't supported by this model. Try another duration, quality or aspect ratio." };
 }
 
 function deepMerge(a, b) {
@@ -166,5 +168,6 @@ export function studioOptions(model) {
   const audio = model.kind === "video" && audioPatches(model, true).length > 0;
   const maxCount = props.numberResults?.maximum ? Math.min(4, props.numberResults.maximum) : 1;
   const maxRefs = props.inputs?.properties?.referenceImages?.maxItems ?? 0;
-  return { modes, audio, maxCount, maxRefs: Math.min(maxRefs, 6), promptMax: props.positivePrompt?.maxLength ?? 2000 };
+  const draft = model.kind === "video" && !!props.settings?.properties?.draft;
+  return { modes, audio, draft, maxCount, maxRefs: Math.min(maxRefs, 6), promptMax: props.positivePrompt?.maxLength ?? 2000 };
 }
