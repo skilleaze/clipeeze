@@ -384,7 +384,7 @@ function ModelPicker({ models, current, onPick, onClose }: { models: Model[]; cu
             const durs = [...new Set(opts.flatMap(o => o!.durations))]
             const tiers = [...new Set(opts.flatMap(o => o!.tiers))]
             return (
-              <button key={m.id} className={`mcard ${m.id === current ? 'sel' : ''} ${m.provider !== 'runware' ? 'isfree' : ''}`} onClick={() => onPick(m.id)}>
+              <button key={m.id} className={`mcard ${m.id === current ? 'sel' : ''} ${m.provider !== 'runware' && m.provider !== 'google' ? 'isfree' : ''}`} onClick={() => onPick(m.id)}>
                 <div className="mtop"><b>{m.name}</b>{m.badge && <span className={`badge b-${m.badge.toLowerCase()}`}>{m.badge}</span>}</div>
                 <span className="maker">{m.maker}</span>
                 <p>{m.tagline}</p>

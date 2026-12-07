@@ -12,13 +12,14 @@ Live: https://clipeeze-production.up.railway.app
 | **FLUX Schnell Free** (Cloudflare Workers AI) | Free daily allowance (10,000 neurons/day) | A free Cloudflare account ID + Workers AI API token |
 | **My Mac** (Draw Things) | Free, unlimited | Clipeeze running on your Mac (see below) |
 | **Budget models** (Runware) | P-Image ~$0.003–0.004/image, P-Video from $0.005/s, Seedance 1.0 Pro Fast ~$0.01/s | Runware API key ($2 free credit with a business email) |
+| **Google AI** (Google AI Studio key) | Billed by Google at Google's prices | Gemini API key with billing on: Nano Banana 2.1 / 2 / Lite / Pro / original, Gemini Omni 1.1 Flash video |
 | **Premium models** (Runware) | Seedance 2.5, Veo 3.1, Kling, Nano Banana… at API prices | Runware API key |
 
 Every key stays in the visitor's browser and is passed to the provider per request.
 The server never stores or logs keys and adds no fees. The studio shows an estimated
 price before each generation and the real cost afterwards.
 
-Use the **Free models / Paid models** switch at the top to show only one kind.
+Use the **Free models / Paid models / Google AI** switch at the top to show only one kind.
 
 Money-saving features: Free/Budget/Premium filters, "Cheapest first" sorting,
 Draft mode (P-Video, P-Video 2, Seedance 2.5), and "Animate" to turn a free image into a video.

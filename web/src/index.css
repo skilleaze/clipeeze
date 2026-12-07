@@ -188,3 +188,5 @@ input:focus { border-color: var(--a1); }
 .nofree p { color: var(--mut); margin: 0 0 18px; }
 @media (max-width: 720px) { .top { flex-wrap: wrap; } .plan { order: 3; width: 100%; justify-content: center; } .plan button { flex: 1; } }
 .plan button.on.google { background: linear-gradient(120deg,#4285F4,#9B72CB 55%,#D96570); color: #fff; }
+
+.mdot.google { background: linear-gradient(120deg,#4285F4,#D96570); }
