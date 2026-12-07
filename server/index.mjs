@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { buildTask } from "./resolver.mjs";
+import { googleRoutes } from "./google.mjs";
 
 const RUNWARE = "https://api.runware.ai/v1";
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -202,6 +203,8 @@ app.post("/api/free/local", limit(30, 60_000), express.json({ limit: "16kb" }), 
   } catch { res.status(502).json({ error: "Couldn't reach Draw Things on this Mac. Open it and turn on its HTTP API server (port 7860)." }); }
   finally { clearTimeout(t); }
 });
+
+app.use("/api/google", googleRoutes(limit));
 
 app.use("/api", (_req, res) => res.status(404).json({ error: "Not found" }));
 

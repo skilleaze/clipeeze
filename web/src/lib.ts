@@ -1,14 +1,14 @@
 import catalogJson from './data/catalog.json'
 
 export type Kind = 'video' | 'image'
-export type Provider = 'runware' | 'pollinations' | 'cloudflare' | 'local'
+export type Provider = 'runware' | 'pollinations' | 'cloudflare' | 'local' | 'google'
 export type ModeKey = 'text' | 'start' | 'startEnd' | 'ref'
 export interface ModeOptions { aspects: string[]; tiers: string[]; durations: number[]; combos: string[] }
 export interface Rate { amount: number; label: string }
 export interface Model {
   id: string; provider: Provider; kind: Kind; name: string; maker: string; tagline: string; badge: string; docs?: string
   modes: Partial<Record<ModeKey, ModeOptions>>; audio: boolean; draft?: boolean; maxCount: number; maxRefs: number; promptMax: number
-  rates: Rate[]; from: number | null; free?: string
+  rates: Rate[]; from: number | null; free?: string; googleModel?: string
 }
 
 const FREE_ASPECTS = ['1:1', '16:9', '9:16', '4:3', '3:4']
@@ -18,9 +18,28 @@ const FREE_MODELS: Model[] = [
   { id: 'free-cloudflare-flux', provider: 'cloudflare', kind: 'image', name: 'FLUX Schnell Free', maker: 'Cloudflare Workers AI', tagline: 'Sharp FLUX images, no watermark. Free daily allowance with your own free Cloudflare account.', badge: 'Free', modes: { text: freeMode(['1:1']) }, audio: false, maxCount: 1, maxRefs: 0, promptMax: 2048, rates: [], from: 0, free: 'Free daily' },
   { id: 'free-local', provider: 'local', kind: 'image', name: 'My Mac (Draw Things)', maker: 'Runs on your computer', tagline: 'Unlimited and private — uses whatever model is loaded in Draw Things.', badge: 'Free', modes: { text: freeMode(FREE_ASPECTS) }, audio: false, maxCount: 1, maxRefs: 0, promptMax: 4000, rates: [], from: 0, free: 'Unlimited' },
 ]
+const G_RATIOS = ['1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3', '4:5', '5:4', '21:9']
+const gMode = (aspects: string[], tiers: string[]): ModeOptions => ({ aspects, tiers, durations: [], combos: aspects.flatMap(a => tiers.map(t => `${a}|${t}|*`)) })
+const gImage = (model: string, name: string, tagline: string, tiers: string[], badge = '', refs = 6): Model => ({
+  id: `google-${model}`, provider: 'google', googleModel: model, kind: 'image', name, maker: 'Google AI Studio', tagline, badge,
+  modes: { text: gMode(G_RATIOS, tiers), ref: gMode(G_RATIOS, tiers) }, audio: false, maxCount: 1, maxRefs: refs, promptMax: 30000, rates: [], from: null, free: 'Google billing',
+})
+const GOOGLE_MODELS: Model[] = [
+  gImage('gemini-nano-banana-2.1', 'Nano Banana 2.1', "Google's newest image model — edits, text and up to 4K", ['1K', '2K', '4K'], 'New'),
+  gImage('gemini-3.1-flash-image', 'Nano Banana 2', 'Fast, versatile generation and editing, 512px to 4K', ['512', '1K', '2K', '4K'], 'Top'),
+  gImage('gemini-3.1-flash-lite-image', 'Nano Banana 2 Lite', 'Cheapest Google image model', ['1K'], 'Cheapest'),
+  gImage('gemini-3-pro-image', 'Nano Banana Pro', 'Highest fidelity and typography', ['1K', '2K', '4K']),
+  gImage('gemini-2.5-flash-image', 'Nano Banana (original)', 'The original Nano Banana', ['1K'], '', 3),
+  {
+    id: 'google-gemini-omni-1.1-flash', provider: 'google', googleModel: 'gemini-omni-1.1-flash', kind: 'video', name: 'Gemini Omni 1.1 Flash', maker: 'Google AI Studio',
+    tagline: "Google's video model on the Gemini API (replaced Veo there) — text or frames to video, up to 4K", badge: 'Top',
+    modes: { text: gMode(['16:9', '9:16'], ['360p', '720p', '1080p', '4K']), start: gMode(['16:9', '9:16'], ['360p', '720p', '1080p', '4K']), startEnd: gMode(['16:9', '9:16'], ['360p', '720p', '1080p', '4K']) },
+    audio: false, maxCount: 1, maxRefs: 0, promptMax: 30000, rates: [], from: null, free: 'Google billing',
+  },
+]
 export const paidCatalog = catalogJson as unknown as Model[]
 export function allModels(local: boolean) {
-  return [...FREE_MODELS.filter(m => m.provider !== 'local' || local), ...paidCatalog]
+  return [...FREE_MODELS.filter(m => m.provider !== 'local' || local), ...GOOGLE_MODELS, ...paidCatalog]
 }
 
 export interface Settings { aspect: string | null; tier: string | null; duration: number | null }
@@ -51,6 +70,7 @@ const pickDuration = (d: number[]) => d.includes(5) ? 5 : d.includes(4) ? 4 : d[
 
 /** Best-effort cost estimate from the provider's published price list. */
 export function estimate(m: Model, s: Settings, opts: { audio?: boolean; draft?: boolean; count?: number }): number | null {
+  if (m.provider === 'google') return null
   if (m.provider !== 'runware') return 0
   if (!m.rates.length) return null
   const lc = (r: Rate) => r.label.toLowerCase()
@@ -64,6 +84,7 @@ export function estimate(m: Model, s: Settings, opts: { audio?: boolean; draft?:
   return m.kind === 'video' ? unit * (s.duration || 5) : unit * (opts.count || 1)
 }
 export function priceTag(m: Model) {
+  if (m.provider === 'google') return 'Billed by Google'
   if (m.provider !== 'runware') return m.free || 'Free'
   if (m.from == null) return 'See price'
   return m.kind === 'video' ? `from ${fmtCost(m.from)}/s` : `from ${fmtCost(m.from)}/img`
@@ -77,11 +98,11 @@ export interface Job {
 }
 
 // ---- keys (kept in this browser only) ----
-const K = { runware: 'clipeeze.runwareKey', cfToken: 'clipeeze.cfToken', cfAccount: 'clipeeze.cfAccount' }
-export interface Keys { runware: string; cfToken: string; cfAccount: string }
+const K = { runware: 'clipeeze.runwareKey', cfToken: 'clipeeze.cfToken', cfAccount: 'clipeeze.cfAccount', google: 'clipeeze.googleKey' }
+export interface Keys { runware: string; cfToken: string; cfAccount: string; google: string }
 const read = (k: string) => localStorage.getItem(k) || sessionStorage.getItem(k) || ''
 export const keyStore = {
-  get: (): Keys => ({ runware: read(K.runware), cfToken: read(K.cfToken), cfAccount: read(K.cfAccount) }),
+  get: (): Keys => ({ runware: read(K.runware), cfToken: read(K.cfToken), cfAccount: read(K.cfAccount), google: read(K.google) }),
   set: (keys: Keys, remember: boolean) => {
     for (const [name, storageKey] of Object.entries(K)) {
       localStorage.removeItem(storageKey); sessionStorage.removeItem(storageKey)
@@ -109,7 +130,9 @@ function db(): Promise<IDBDatabase> {
   })
 }
 export async function putMedia(key: string, dataUri: string) {
-  const blob = await (await fetch(dataUri)).blob()
+  return putBlob(key, await (await fetch(dataUri)).blob())
+}
+export async function putBlob(key: string, blob: Blob) {
   const d = await db()
   await new Promise<void>((res, rej) => { const tx = d.transaction('media', 'readwrite'); tx.objectStore('media').put(blob, key); tx.oncomplete = () => res(); tx.onerror = () => rej(tx.error) })
   return `idb:${key}`
