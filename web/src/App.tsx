@@ -5,6 +5,7 @@ import { currentUser, deleteFromLibrary, initCloud, loadLibrary, loadVault, onAu
 import type { User } from '@supabase/supabase-js'
 import Design from './Design'
 import { Chevron, Close, Download, Lock, Play, Plus } from './icons'
+import { HeroReel, Explore } from './Showcase'
 
 type Tab = Kind | 'design' | 'library'
 type Plan = 'all' | 'google'
@@ -175,7 +176,7 @@ export default function App() {
       {tab === 'design' ? <main className="design-wrap"><Design keys={keys} onNeedKey={() => setShowKey(true)} onSaved={j => setJobs(js => [j, ...js])} /></main> :
       <main className="feed-wrap">
         {visible.length === 0 ? <Hero kind={tab === 'image' ? 'image' : 'video'} hasKey={anyKey} onKey={() => setShowKey(true)} onFree={() => setTab('image')} models={models} /> : (
-          <div className="feed">
+          <><div className="feed">
             {visible.map(j => <Card key={j.id} job={j} onOpen={() => setViewer(j)} onRemove={() => remove(j)}
               onAnimate={async url => {
                 try {
@@ -188,7 +189,7 @@ export default function App() {
                   setHandoff(await toDataUri(src)); setTab('video')
                 } catch { /* gone */ }
               }} />)}
-          </div>
+          </div><Explore title="Inspiration" /></>
         )}
       </main>}
 
@@ -232,28 +233,30 @@ function AccountMenu({ user, onLogout }: { user: User; onLogout: () => void }) {
 }
 
 function Logo() {
-  return <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden><rect x="1" y="1" width="22" height="22" rx="6" fill="none" stroke="#ededec" strokeWidth="1.5" /><path d="M10 8l6 4-6 4z" fill="#ededec" /></svg>
+  return <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#ff7a45" /><stop offset=".5" stopColor="#ff3d8b" /><stop offset="1" stopColor="#a855f7" /></linearGradient></defs><rect x="1" y="1" width="22" height="22" rx="7" fill="url(#lg)" /><path d="M10 7.8l6.2 4.2-6.2 4.2z" fill="#fff" /></svg>
 }
 
 function Hero({ kind, hasKey, onKey, onFree, models }: { kind: Kind; hasKey: boolean; onKey: () => void; onFree: () => void; models: Model[] }) {
   const picks = models.filter(m => m.kind === kind && m.provider === 'runware').slice(0, 5)
   return (
-    <section className="hero">
-      <div className="hero-glow" />
-      <p className="eyebrow">{kind === 'video' ? 'AI video studio' : 'AI image studio'}</p>
-      <h1>{kind === 'video' ? <>Cinematic video,<br />made simply</> : <>Images, from free<br />to flawless</>}</h1>
-      <p className="sub">{kind === 'video'
-        ? 'Seedance, Veo, Kling, Wan and more in one place. Bring your own API key and pay only what the provider charges.'
-        : 'Start free with no sign-up, or choose premium models like Nano Banana, Seedream and FLUX when quality matters.'}</p>
-      <div className="cta-row">
-        {kind === 'image' ? <button className="cta" onClick={() => document.querySelector<HTMLTextAreaElement>('textarea')?.focus()}>Create a free image</button>
-          : <button className="cta" onClick={onKey}>{hasKey ? 'Manage API keys' : 'Add your API key'}</button>}
-        {kind === 'video' && <button className="ghost big" onClick={onFree}>Try free images</button>}
-      </div>
+    <>
+      <HeroReel kind={kind}>
+        <p className="eyebrow">{kind === 'video' ? 'AI video studio' : 'AI image studio'}</p>
+        <h1>{kind === 'video' ? <>Make it look <em>real.</em></> : <>Every image, <em>vivid.</em></>}</h1>
+        <p className="sub">{kind === 'video'
+          ? 'Seedance, Veo, Kling and Wan in one studio. Bring your own key and pay only what the model costs.'
+          : 'Start free with no sign-up, or switch to Nano Banana, Seedream and FLUX when quality matters.'}</p>
+        <div className="cta-row">
+          {kind === 'image' ? <button className="cta" onClick={() => document.querySelector<HTMLTextAreaElement>('.composer textarea')?.focus()}>Create a free image</button>
+            : <button className="cta" onClick={onKey}>{hasKey ? 'Manage API keys' : 'Add your API key'}</button>}
+          {kind === 'video' && <button className="ghost glass big" onClick={onFree}>Try free images</button>}
+        </div>
+      </HeroReel>
       <div className="model-strip">
-        {picks.map((m, i) => <div className="chipcard" key={m.id} style={{ ['--i' as string]: i }}><b>{m.name}</b><span>{priceTag(m)}</span></div>)}
+        {picks.map(m => <div className="chipcard" key={m.id}><b>{m.name}</b><span>{priceTag(m)}</span></div>)}
       </div>
-    </section>
+      <Explore />
+    </>
   )
 }
 
@@ -330,6 +333,14 @@ function Composer({ kind, plan, models, keys, onSubmit, handoff, clearHandoff }:
   const [s, setS] = useState<Settings>({ aspect: kind === 'video' ? '16:9' : '1:1', tier: null, duration: null })
 
   useEffect(() => { if (handoff) { setStart(handoff); clearHandoff() } }, [handoff, clearHandoff])
+  useEffect(() => {
+    const on = (e: Event) => {
+      const d = (e as CustomEvent<{ prompt: string; aspect: string }>).detail
+      setPrompt(d.prompt); setS(v => ({ ...v, aspect: d.aspect }))
+      const t = document.querySelector<HTMLTextAreaElement>('.composer textarea'); t?.focus()
+    }
+    window.addEventListener('clipeeze:use', on); return () => window.removeEventListener('clipeeze:use', on)
+  }, [])
   useEffect(() => { localStorage.setItem(`clipeeze.model.${kind}.${plan}`, model.id) }, [kind, plan, model.id])
 
   const modeKey: ModeKey = kind === 'image' ? (refs.length ? 'ref' : 'text') : start && end ? 'startEnd' : start ? 'start' : 'text'
