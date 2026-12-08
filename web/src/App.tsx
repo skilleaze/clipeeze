@@ -137,7 +137,7 @@ export default function App() {
         update(job.id, { status: 'processing' })
         const path = model.provider === 'cloudflare' ? '/api/free/cloudflare' : '/api/free/local'
         const headers: Record<string, string> = model.provider === 'cloudflare' ? { 'x-cf-token': k.cfToken } : {}
-        const r = await api<{ image: string }>(path, headers, { method: 'POST', body: JSON.stringify({ ...body, accountId: k.cfAccount }) })
+        const r = await api<{ image: string }>(path, headers, { method: 'POST', body: JSON.stringify({ ...body, accountId: k.cfAccount, cfModel: model.cfModel, aspect: job.aspect }) })
         const ref = await putMedia(job.id, r.image)
         update(job.id, { status: 'success', outputs: [{ url: ref, cost: 0 }] })
       }

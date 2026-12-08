@@ -163,6 +163,8 @@ app.get("/api/config", (_req, res) => res.json({ local: !!LOCAL_URL, design: ren
 
 // Cloudflare Workers AI: every Cloudflare account gets a free daily allowance.
 // The visitor's own account ID + token are used per request and never stored.
+// ~1 megapixel sizes (multiples of 16) for FLUX.2 Klein
+const CF_SIZES = { "1:1": [1024, 1024], "16:9": [1344, 768], "9:16": [768, 1344], "4:3": [1152, 864], "3:4": [864, 1152], "3:2": [1248, 832], "2:3": [832, 1248], "4:5": [896, 1120], "5:4": [1120, 896], "21:9": [1536, 656] };
 app.post("/api/free/cloudflare", limit(20, 60_000), express.json({ limit: "16kb" }), async (req, res) => {
   const token = req.get("x-cf-token")?.trim();
   const accountId = typeof req.body?.accountId === "string" ? req.body.accountId.trim() : "";
@@ -172,11 +174,23 @@ app.post("/api/free/cloudflare", limit(20, 60_000), express.json({ limit: "16kb"
   if (!prompt) return res.status(400).json({ error: "Describe the image you want." });
   const ctrl = new AbortController(); const t = setTimeout(() => ctrl.abort(), 90_000);
   try {
-    const r = await fetch(`https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/run/@cf/black-forest-labs/flux-1-schnell`, {
-      method: "POST", signal: ctrl.signal,
-      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ prompt, steps: 8, seed: Math.floor(Math.random() * 2 ** 31) }),
-    });
+    const klein = req.body?.cfModel === "flux-2-klein-9b";
+    const seed = Math.floor(Math.random() * 2 ** 31);
+    let r;
+    if (klein) {
+      const [w, h] = CF_SIZES[req.body?.aspect] || CF_SIZES["1:1"];
+      const form = new FormData();
+      form.append("prompt", prompt); form.append("width", String(w)); form.append("height", String(h)); form.append("seed", String(seed));
+      r = await fetch(`https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/run/@cf/black-forest-labs/flux-2-klein-9b`, {
+        method: "POST", signal: ctrl.signal, headers: { Authorization: `Bearer ${token}` }, body: form,
+      });
+    } else {
+      r = await fetch(`https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/run/@cf/black-forest-labs/flux-1-schnell`, {
+        method: "POST", signal: ctrl.signal,
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ prompt, steps: 8, seed }),
+      });
+    }
     const body = await r.json().catch(() => ({}));
     if (!r.ok || !body?.result?.image) {
       const msg = body?.errors?.[0]?.message || "";
@@ -184,7 +198,7 @@ app.post("/api/free/cloudflare", limit(20, 60_000), express.json({ limit: "16kb"
       if (r.status === 429 || /neuron|limit|quota/i.test(msg)) return res.status(429).json({ error: "You've used today's free Cloudflare allowance. It resets daily (00:00 UTC)." });
       return res.status(502).json({ error: msg ? `Cloudflare: ${msg.slice(0, 300)}` : "Cloudflare couldn't generate this image." });
     }
-    res.json({ image: `data:image/jpeg;base64,${body.result.image}` });
+    res.json({ image: body.result.image.startsWith("data:") ? body.result.image : `data:image/${body.result.image.startsWith("iVBOR") ? "png" : "jpeg"};base64,${body.result.image}` });
   } catch { res.status(502).json({ error: "Couldn't reach Cloudflare. Try again." }); }
   finally { clearTimeout(t); }
 });

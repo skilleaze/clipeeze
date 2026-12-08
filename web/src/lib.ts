@@ -8,13 +8,14 @@ export interface Rate { amount: number; label: string }
 export interface Model {
   id: string; provider: Provider; kind: Kind; name: string; maker: string; tagline: string; badge: string; docs?: string
   modes: Partial<Record<ModeKey, ModeOptions>>; audio: boolean; draft?: boolean; maxCount: number; maxRefs: number; promptMax: number
-  rates: Rate[]; from: number | null; free?: string; googleModel?: string
+  rates: Rate[]; from: number | null; free?: string; cfModel?: string; googleModel?: string
 }
 
 const FREE_ASPECTS = ['1:1', '16:9', '9:16', '4:3', '3:4']
 const freeMode = (aspects: string[]): ModeOptions => ({ aspects, tiers: [], durations: [], combos: aspects.map(a => `${a}|*|*`) })
 const FREE_MODELS: Model[] = [
   { id: 'free-pollinations', provider: 'pollinations', kind: 'image', name: 'Free Flash', maker: 'Pollinations · no signup', tagline: 'Free images with no account or key. Small watermark, one image every ~45s.', badge: 'Free', modes: { text: freeMode(FREE_ASPECTS) }, audio: false, maxCount: 1, maxRefs: 0, promptMax: 1500, rates: [], from: 0, free: 'No signup' },
+  { id: 'free-cloudflare-klein', provider: 'cloudflare', cfModel: 'flux-2-klein-9b', kind: 'image', name: 'FLUX.2 Klein Free', maker: 'Cloudflare Workers AI', tagline: 'Photoreal FLUX.2 images in any shape, no watermark. About 7 free a day with your own free Cloudflare account.', badge: 'Free', modes: { text: freeMode(FREE_ASPECTS) }, audio: false, maxCount: 1, maxRefs: 0, promptMax: 2048, rates: [], from: 0, free: 'Free daily' },
   { id: 'free-cloudflare-flux', provider: 'cloudflare', kind: 'image', name: 'FLUX Schnell Free', maker: 'Cloudflare Workers AI', tagline: 'Sharp FLUX images, no watermark. Free daily allowance with your own free Cloudflare account.', badge: 'Free', modes: { text: freeMode(['1:1']) }, audio: false, maxCount: 1, maxRefs: 0, promptMax: 2048, rates: [], from: 0, free: 'Free daily' },
   { id: 'free-local', provider: 'local', kind: 'image', name: 'My Mac (Draw Things)', maker: 'Runs on your computer', tagline: 'Unlimited and private — uses whatever model is loaded in Draw Things.', badge: 'Free', modes: { text: freeMode(FREE_ASPECTS) }, audio: false, maxCount: 1, maxRefs: 0, promptMax: 4000, rates: [], from: 0, free: 'Unlimited' },
 ]
