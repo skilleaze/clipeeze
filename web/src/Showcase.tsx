@@ -18,6 +18,7 @@ export const CLIPS: Clip[] = [
 
 export const applyClip = (c: Clip) => window.dispatchEvent(new CustomEvent('clipeeze:use', { detail: { prompt: c.prompt, aspect: c.aspect } }))
 const src = (id: string) => `/showcase/${id}.mp4`
+const hd = (id: string) => `/showcase/${id}-hd.mp4`
 const poster = (id: string) => `/showcase/${id}.jpg`
 
 /** Plays only while on screen, to keep the page light. */
@@ -39,7 +40,7 @@ export function HeroReel({ kind, children }: { kind: 'video' | 'image'; children
   return (
     <section className="reel">
       {reel.map((c, k) => k === i || k === (i + 1) % reel.length
-        ? <video key={c.id} className={`reel-v ${k === i ? 'on' : ''}`} src={src(c.id)} poster={poster(c.id)} muted loop playsInline autoPlay preload={k === i ? 'auto' : 'metadata'} />
+        ? <video key={c.id} className={`reel-v ${k === i ? 'on' : ''}`} src={hd(c.id)} poster={poster(c.id)} muted loop playsInline autoPlay preload={k === i ? 'auto' : 'metadata'} />
         : null)}
       <div className="reel-shade" />
       <div className="reel-body">{children}</div>
