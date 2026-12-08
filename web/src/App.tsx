@@ -189,7 +189,7 @@ export default function App() {
                   setHandoff(await toDataUri(src)); setTab('video')
                 } catch { /* gone */ }
               }} />)}
-          </div><Explore title="Inspiration" /></>
+          </div><Explore title="Inspiration" kind={tab === 'image' ? 'image' : 'video'} /></>
         )}
       </main>}
 
@@ -252,7 +252,7 @@ function Hero({ kind, hasKey, onKey, onFree, models }: { kind: Kind; hasKey: boo
       <div className="model-strip">
         {picks.map(m => <div className="chipcard" key={m.id}><b>{m.name}</b><span>{priceTag(m)}</span></div>)}
       </div>
-      <Explore />
+      <Explore kind={kind} />
     </>
   )
 }

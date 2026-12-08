@@ -443,3 +443,7 @@ input:not([type=checkbox]):focus, textarea:focus { border-color: var(--mut); }
   .model-strip { display: none; }
 }
 .brand img { display: block; height: 28px; width: auto; }
+.reel-img { transform: scale(1.06); transition: opacity 1.2s ease, transform 7s ease-out; }
+.reel-img.on { transform: scale(1); }
+.tile.still img { display: block; width: 100%; height: auto; transition: transform .6s ease; }
+.tile.still:hover img { transform: scale(1.04); }
