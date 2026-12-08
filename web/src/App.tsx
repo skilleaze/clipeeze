@@ -5,7 +5,6 @@ import { currentUser, deleteFromLibrary, initCloud, loadLibrary, loadVault, onAu
 import type { User } from '@supabase/supabase-js'
 import Design from './Design'
 import { Chevron, Close, Download, Lock, Play, Plus } from './icons'
-import { HeroReel, Explore } from './Showcase'
 
 type Tab = Kind | 'design' | 'library'
 type Plan = 'all' | 'google'
@@ -162,7 +161,7 @@ export default function App() {
         <div className="brand" onClick={() => setTab('video')}><img src="/brand/clipeazy-logo-dark.svg" alt="Clipeazy" height={28} /></div>
         <nav className="tabs">
           {(['video', 'image', 'design', 'library'] as Tab[]).map(t => (
-            <button key={t} className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>{t === 'video' ? 'Video' : t === 'image' ? 'Image' : t === 'design' ? 'Design' : 'Library'}</button>
+            <button key={t} className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>{t === 'video' ? 'Video' : t === 'image' ? 'Image' : t === 'design' ? 'Design' : 'My files'}</button>
           ))}
         </nav>
         <div className="top-right">
@@ -189,7 +188,7 @@ export default function App() {
                   setHandoff(await toDataUri(src)); setTab('video')
                 } catch { /* gone */ }
               }} />)}
-          </div><Explore title="Inspiration" kind={tab === 'image' ? 'image' : 'video'} /></>
+          </div></>
         )}
       </main>}
 
@@ -233,27 +232,28 @@ function AccountMenu({ user, onLogout }: { user: User; onLogout: () => void }) {
 }
 
 
-function Hero({ kind, hasKey, onKey, onFree, models }: { kind: Kind; hasKey: boolean; onKey: () => void; onFree: () => void; models: Model[] }) {
-  const picks = models.filter(m => m.kind === kind && m.provider === 'runware').slice(0, 5)
+const IDEAS: Record<'video' | 'image', string[]> = {
+  image: ['A puppy playing in the snow', 'Sunset over the Dubai skyline', 'A birthday cake with candles', 'A cozy coffee shop on a rainy day'],
+  video: ['Waves rolling onto a sunny beach', 'A paper boat floating down a stream', 'Fireworks over a city at night', 'A cat chasing a butterfly in a garden'],
+}
+
+function Hero({ kind, hasKey, onKey }: { kind: Kind; hasKey: boolean; onKey: () => void; onFree: () => void; models: Model[] }) {
+  const use = (t: string) => window.dispatchEvent(new CustomEvent('clipeeze:use', { detail: { prompt: t, aspect: kind === 'video' ? '16:9' : '1:1' } }))
   return (
-    <>
-      <HeroReel kind={kind}>
-        <p className="eyebrow">{kind === 'video' ? 'AI video studio' : 'AI image studio'}</p>
-        <h1>{kind === 'video' ? <>Make it look <em>real.</em></> : <>Every image, <em>vivid.</em></>}</h1>
-        <p className="sub">{kind === 'video'
-          ? 'Seedance, Veo, Kling and Wan in one studio. Bring your own key and pay only what the model costs.'
-          : 'Start free with no sign-up, or switch to Nano Banana, Seedream and FLUX when quality matters.'}</p>
-        <div className="cta-row">
-          {kind === 'image' ? <button className="cta" onClick={() => document.querySelector<HTMLTextAreaElement>('.composer textarea')?.focus()}>Create a free image</button>
-            : <button className="cta" onClick={onKey}>{hasKey ? 'Manage API keys' : 'Add your API key'}</button>}
-          {kind === 'video' && <button className="ghost glass big" onClick={onFree}>Try free images</button>}
+    <section className="simple">
+      <div className="glass hero-card">
+        <h1>What would you like to make?</h1>
+        <p className="sub">{kind === 'video' ? 'Write a few words below and Clipeazy turns them into a video.' : 'Write a few words below and Clipeazy turns them into a picture. Free, no sign-up.'}</p>
+        <div className="steps3">
+          <div><span>1</span><b>Write</b><p>Say what you want to see.</p></div>
+          <div><span>2</span><b>Press Create</b><p>Wait a few seconds.</p></div>
+          <div><span>3</span><b>Save</b><p>Download and share it.</p></div>
         </div>
-      </HeroReel>
-      <div className="model-strip">
-        {picks.map(m => <div className="chipcard" key={m.id}><b>{m.name}</b><span>{priceTag(m)}</span></div>)}
+        <p className="try">Not sure? Tap an idea:</p>
+        <div className="ideas-row">{IDEAS[kind === 'video' ? 'video' : 'image'].map(t => <button key={t} onClick={() => use(t)}>{t}</button>)}</div>
+        {kind === 'video' && !hasKey && <div className="hint-box">Videos need a key from a video service. <button className="cta small" onClick={onKey}>Set it up</button></div>}
       </div>
-      <Explore kind={kind} />
-    </>
+    </section>
   )
 }
 
@@ -384,7 +384,7 @@ function Composer({ kind, plan, models, keys, onSubmit, handoff, clearHandoff }:
           </>}
         </div>
         <div className="main-col">
-          <textarea value={prompt} maxLength={model.promptMax} placeholder={kind === 'video' ? 'Describe the scene, the camera move and the mood…' : 'Describe the image you want…'}
+          <textarea value={prompt} maxLength={model.promptMax} placeholder={kind === 'video' ? 'Type what you want to see. For example: waves on a sunny beach' : 'Type what you want to see. For example: a puppy playing in the snow'}
             onChange={e => setPrompt(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) go() }} rows={2} />
           <div className="controls">
             <button className="model-pill" onClick={() => setPicker(true)}>
@@ -399,7 +399,7 @@ function Composer({ kind, plan, models, keys, onSubmit, handoff, clearHandoff }:
             {kind === 'image' && model.maxCount > 1 && <Menu label={`×${count}`} options={['1', '2', '3', '4'].slice(0, model.maxCount)} value={String(count)} onPick={v => setCount(Number(v))} render={v => `×${v}`} />}
             <span className="spacer" />
             <span className={`est ${est === 0 ? 'free' : ''}`} title="Estimate from the provider's published price list">{est === 0 ? 'Free' : est == null ? '' : `Est. ${fmtCost(est)}`}</span>
-            <button className="generate" onClick={go}>Generate</button>
+            <button className="generate" onClick={go}>Create</button>
           </div>
           {err && <p className="err-line">{err}</p>}
         </div>
