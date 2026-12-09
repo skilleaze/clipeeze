@@ -4,13 +4,13 @@ import express from "express";
 import { randomUUID } from "node:crypto";
 import { renderAvailable, renderMotion, renderPoster } from "./render.mjs";
 import { billingOn, platform, charge, settle, refund, claudeCostUSD, claudeHoldUSD } from "./billing.mjs";
-export const PLATFORM_CLAUDE = billingOn && !!platform.anthropic;
+export const PLATFORM_CLAUDE = billingOn;
 
 export const DESIGN_MODELS = { sonnet: "claude-sonnet-5-5", opus: "claude-opus-5-5", haiku: "claude-haiku-5-5" };
 export const POSTER_SIZES = { "1:1": [1080, 1080], "4:5": [1080, 1350], "9:16": [1080, 1920], "16:9": [1920, 1080], "3:4": [1080, 1440], "A4": [1240, 1754] };
 export const MOTION_SIZES = { "1:1": [720, 720], "4:5": [720, 900], "9:16": [720, 1280], "16:9": [1280, 720] };
 
-const keyOf = req => { if (billingOn && platform.anthropic) return platform.anthropic; const k = req.get("x-anthropic-key")?.trim(); return k && /^sk-ant-[A-Za-z0-9_\-]{20,300}$/.test(k) ? k : null; };
+const keyOf = req => { if (billingOn) return platform.anthropic || null; const k = req.get("x-anthropic-key")?.trim(); return k && /^sk-ant-[A-Za-z0-9_\-]{20,300}$/.test(k) ? k : null; };
 const imgParts = uri => { const m = /^data:(image\/(?:png|jpe?g|webp|gif));base64,([A-Za-z0-9+/=]+)$/.exec(uri || ""); return m ? { media_type: m[1].replace("jpg", "jpeg"), data: m[2] } : null; };
 
 export async function callClaude(key, model, system, messages, maxTokens = 16000, onUsage) {
@@ -84,7 +84,7 @@ export function designRoutes(limit) {
   // Create or revise a design. history = earlier [{prompt, html}] turns for follow-up edits.
   r.post("/generate", limit(20, 60_000), express.json({ limit: "40mb" }), async (req, res) => {
     const key = keyOf(req);
-    if (!key) return res.status(401).json({ error: "Add your Anthropic API key in Keys first." });
+    if (!key) return res.status(PLATFORM_CLAUDE ? 503 : 401).json({ error: PLATFORM_CLAUDE ? "Design isn't available yet. Please try again soon." : "Add your Anthropic API key in Keys first." });
     const b = req.body || {};
     const kind = b.kind === "motion" ? "motion" : "poster";
     const sizes = kind === "motion" ? MOTION_SIZES : POSTER_SIZES;

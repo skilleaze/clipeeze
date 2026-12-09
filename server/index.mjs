@@ -13,7 +13,7 @@ import { designRoutes } from "./design.mjs";
 import { editorRoutes } from "./editor.mjs";
 import { renderAvailable } from "./render.mjs";
 import { billingOn, billingRoutes, platform, charge, settle, refund, pending, estimateUSD, userOf } from "./billing.mjs";
-const PLATFORM = billingOn && !!platform.runware;
+const PLATFORM = billingOn;
 
 const RUNWARE = "https://api.runware.ai/v1";
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -101,7 +101,7 @@ app.post("/api/key/check", limit(20, 60_000), express.json({ limit: "4kb" }), as
 
 app.post("/api/generate", limit(30, 60_000), express.json({ limit: "30mb" }), async (req, res) => {
   const key = PLATFORM ? platform.runware : userKey(req);
-  if (!key) return res.status(401).json({ error: "Add your Runware API key in Settings first." });
+  if (!key) return res.status(PLATFORM ? 503 : 401).json({ error: PLATFORM ? "This model isn't available yet. Please try again soon." : "Add your Runware API key in Settings first." });
   const b = req.body ?? {};
   const model = models[b.modelId];
   if (!model) return res.status(400).json({ error: "Unknown model." });
@@ -189,7 +189,7 @@ app.get("/api/task/:id", limit(240, 60_000), async (req, res) => {
 const FREE_SIZES = { "1:1": [1024, 1024], "16:9": [1344, 768], "9:16": [768, 1344], "4:3": [1152, 864], "3:4": [864, 1152] };
 const LOCAL_URL = (process.env.DRAWTHINGS_URL || "").replace(/\/+$/, "");
 
-app.get("/api/config", (_req, res) => res.json({ local: !!LOCAL_URL, design: renderAvailable, billing: PLATFORM, freeCloud: !!(billingOn && platform.cfToken && platform.cfAccount), platformDesign: !!(billingOn && platform.anthropic), ...publicConfig() }));
+app.get("/api/config", (_req, res) => res.json({ local: !!LOCAL_URL, design: renderAvailable, billing: PLATFORM, freeCloud: !!(billingOn && platform.cfToken && platform.cfAccount), platformDesign: billingOn, ...publicConfig() }));
 
 // Cloudflare Workers AI: every Cloudflare account gets a free daily allowance.
 // The visitor's own account ID + token are used per request and never stored.

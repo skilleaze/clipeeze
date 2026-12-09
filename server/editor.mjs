@@ -190,7 +190,7 @@ export function editorRoutes(limit) {
 
   r.post("/run", limit(10, 60_000), express.json({ limit: "15mb" }), async (req, res) => {
     const key = PLATFORM_CLAUDE ? platform.anthropic : req.get("x-anthropic-key")?.trim();
-    if (!key || !(PLATFORM_CLAUDE || /^sk-ant-[A-Za-z0-9_\-]{20,300}$/.test(key))) return res.status(401).json({ error: "Add your Anthropic API key in Keys first." });
+    if (!key || !(PLATFORM_CLAUDE || /^sk-ant-[A-Za-z0-9_\-]{20,300}$/.test(key))) return res.status(PLATFORM_CLAUDE ? 503 : 401).json({ error: PLATFORM_CLAUDE ? "Video edit isn't available yet. Please try again soon." : "Add your Anthropic API key in Keys first." });
     const b = req.body || {};
     const clipList = (Array.isArray(b.clips) ? b.clips : []).slice(0, 8).map(id => clips.get(id)).filter(Boolean);
     if (!clipList.length) return res.status(400).json({ error: "Upload at least one clip first (uploads expire after 2 hours)." });
