@@ -1,7 +1,7 @@
 {
   "name": "Clipeazy",
   "short_name": "Clipeazy",
-  "description": "Create AI videos, images and talking avatars.",
+  "description": "AI videos, images, posters, motion graphics, animated videos, talking avatars and reel editing.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
