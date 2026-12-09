@@ -92,7 +92,7 @@ export function priceTag(m: Model) {
   if (m.provider !== 'runware') return m.free || 'Free'
   if (m.from == null) return 'See price'
   if (creditMultiplier != null) {
-    const c = Math.ceil(m.from * creditMultiplier * 10_000)
+    const c = Math.ceil(m.from * creditMultiplier * 1_000)
     return m.kind === 'video' ? `from ${c.toLocaleString('en-US')} credits/s` : `from ${c.toLocaleString('en-US')} credits`
   }
   return m.kind === 'video' ? `from ${fmtCost(m.from)}/s` : `from ${fmtCost(m.from)}/img`
@@ -216,9 +216,9 @@ export async function api<T>(path: string, headers: Record<string, string>, init
   return body as T
 }
 export const fmtUSD = (micro: number) => `$${(micro / 1_000_000).toFixed(2)}`
-/** Users see credits: $1 = 10,000 credits. Balances are stored in micro-dollars, so 1 credit = 100 micro. */
-export const CREDITS_PER_USD = 10_000
-export const toCredits = (micro: number) => Math.round(micro / 100)
+/** Users see credits: $1 = 1,000 credits. Balances are stored in micro-dollars, so 1 credit = 1,000 micro. */
+export const CREDITS_PER_USD = 1_000
+export const toCredits = (micro: number) => Math.floor(micro / 1000)
 export const fmtCredits = (n: number) => n.toLocaleString('en-US')
 
 export const fmtCost = (c: number | null | undefined) => c == null ? '' : c === 0 ? 'Free' : c < 0.01 ? `$${c.toFixed(4).replace(/0+$/, '')}` : `$${c.toFixed(2)}`

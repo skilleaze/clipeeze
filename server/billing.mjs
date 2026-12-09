@@ -75,7 +75,7 @@ export const claudeHoldUSD = (model, maxOut, inputGuess = 20000) => {
   return (inputGuess * i + maxOut * o) / 1e6;
 };
 
-const money = n => `${Math.round(n / 100).toLocaleString("en-US")} credits`;
+const money = n => `${Math.ceil(n / 1000).toLocaleString("en-US")} credits`;
 
 /** Takes payment before a generation. Sends the error response itself and returns null when it can't. */
 export async function charge(req, res, costUSD, note) {

@@ -53,13 +53,13 @@ export default function Admin() {
 
       <div className="glass admin-card">
         <h3>Pricing</h3>
-        <p className="muted">Users buy credits ($1 = 10,000 credits). Each creation costs the AI provider's price, plus your markup, plus a payment-fee cover so the markup stays profit after Dodo's fees.</p>
+        <p className="muted">Users buy credits ($1 = 1,000 credits). Each creation costs the AI provider's price, plus your markup, plus a payment-fee cover so the markup stays profit after Dodo's fees.</p>
         <div className="form-grid">
           <label>Default markup for new users
             <select value={form.defaultMarkup} onChange={e => setForm({ ...form, defaultMarkup: Number(e.target.value) })}>
               {STEPS.map(s => <option key={s} value={s}>{s}%</option>)}
             </select>
-            <small>A $1.00 provider cost becomes {fmtCredits(Math.ceil(10_000 * (1 + form.defaultMarkup / 100) * (1 + form.feePct / 100)))} credits</small>
+            <small>A $1.00 provider cost becomes {fmtCredits(Math.ceil(1_000 * (1 + form.defaultMarkup / 100) * (1 + form.feePct / 100)))} credits</small>
           </label>
           <label>Payment fee cover (%)
             <input type="number" step="0.5" min={0} max={30} value={form.feePct} onChange={e => setForm({ ...form, feePct: Number(e.target.value) })} />
@@ -89,9 +89,9 @@ export default function Admin() {
                   <td>{fmtUSD(u.spent)}</td>
                   <td className="profit">{fmtUSD(u.spent - u.cost)}</td>
                   <td><button className="ghost small" onClick={() => {
-                    const v = prompt(`Add or remove credits for ${u.email}. Use a minus sign to remove, e.g. -50000 (10,000 credits = $1)`)
+                    const v = prompt(`Add or remove credits for ${u.email}. Use a minus sign to remove, e.g. -5000 (1,000 credits = $1)`)
                     const n = Number(String(v).replace(/,/g, '')); if (!v || !Number.isFinite(n) || n === 0) return
-                    post('/api/billing/admin/adjust', { uid: u.user_id, usd: n / 10_000, note: 'manual' }, 'Balance updated')
+                    post('/api/billing/admin/adjust', { uid: u.user_id, usd: n / 1_000, note: 'manual' }, 'Balance updated')
                   }}>Adjust credits</button></td>
                 </tr>
               ))}
