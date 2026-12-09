@@ -8,7 +8,7 @@ import Admin from './Admin'
 import { Chevron, Close, Download, Lock, Play, Plus } from './icons'
 
 type Tab = Kind | 'design' | 'library' | 'admin'
-type Me = { balance: number; markup: number; fee: number; isAdmin: boolean; payments: boolean }
+type Me = { balance: number; markup: number; fee: number; isAdmin: boolean; payments: boolean; autoOn: boolean; autoAmount: number }
 setAuthGetter(accessToken)
 type Plan = 'all' | 'google'
 const ASPECT_ICON: Record<string, [number, number]> = { '16:9': [22, 12.4], '9:16': [12.4, 22], '1:1': [16, 16], '4:3': [20, 15], '3:4': [15, 20], '21:9': [24, 10.3], '3:2': [21, 14], '2:3': [14, 21], '4:5': [16, 20], '5:4': [20, 16] }
@@ -72,7 +72,7 @@ export default function App() {
   const refreshMe = useCallback(async () => {
     try {
       const r = await fetch('/api/billing/me', { headers: await authHeaders() }).then(r => r.json())
-      setMe(r.enabled && r.signedIn ? { balance: r.balance, markup: r.markup, fee: r.fee || 0, isAdmin: r.isAdmin, payments: r.payments } : null)
+      setMe(r.enabled && r.signedIn ? { balance: r.balance, markup: r.markup, fee: r.fee || 0, isAdmin: r.isAdmin, payments: r.payments, autoOn: !!r.autoOn, autoAmount: r.autoAmount || 10 } : null)
     } catch { /* offline */ }
   }, [])
   useEffect(() => { if (bill) refreshMe() }, [bill, userId, refreshMe])
@@ -174,6 +174,7 @@ export default function App() {
       }
     } catch (e) {
       const code = (e as ApiError).code
+      if (code === 'topping_up') { setJobs(js => js.filter(x => x.id !== job.id)); setSyncNote('Adding credits from your saved card. Press Create again in a few seconds.'); setTimeout(refreshMe, 6000); return }
       if (code === 'credit' || code === 'signin') { setJobs(js => js.filter(x => x.id !== job.id)); if (code === 'credit') setCredits(true); else setAskSignIn(true); return }
       update(job.id, { status: 'error', error: (e as Error).message })
     }
@@ -237,7 +238,7 @@ export default function App() {
         if (user) saveVault(k).catch(() => setSyncNote('Couldn’t save your keys to your account. They’re saved on this device.'))
       }} />}
       {viewer && <Viewer job={viewer} onClose={() => setViewer(null)} />}
-      {credits && <CreditsModal balance={toCredits(me?.balance ?? 0)} payments={!!me?.payments} onClose={() => setCredits(false)} />}
+      {credits && <CreditsModal balance={toCredits(me?.balance ?? 0)} payments={!!me?.payments} autoOn={!!me?.autoOn} autoAmount={me?.autoAmount ?? 10} onChanged={refreshMe} onClose={() => setCredits(false)} />}
       {askSignIn && <div className="overlay" onClick={() => setAskSignIn(false)}><div className="modal small-modal" onClick={e => e.stopPropagation()}>
         <div className="modal-head"><h3>Sign in to create</h3><button className="x" onClick={() => setAskSignIn(false)} title="Close"><Close size={16} /></button></div>
         <p className="modal-sub">Sign in with Google so your credit and your creations are saved to your account.</p>
@@ -394,16 +395,6 @@ function Composer({ kind, plan, models, keys, onSubmit, handoff, clearHandoff, m
   const useDraft = !!model.draft && draft
   const rawEst = estimate(model, settings, { audio: model.audio ? audio : undefined, draft: useDraft, count: kind === 'image' ? count : 1 })
   const est = rawEst && markup != null ? rawEst * markup : rawEst
-  // Credits each model would use for one creation with the current choices (shape, length, quality).
-  const useCost = (m: Model): { credits: number | null; label: string } => {
-    if (m.provider !== 'runware') return { credits: 0, label: '' }
-    const md = m.modes[modeKey] || m.modes.text || Object.values(m.modes)[0]
-    if (!md) return { credits: null, label: '' }
-    const fs = fixSettings(md, s)
-    const e = estimate(m, fs, { audio: m.audio ? audio : undefined, count: kind === 'image' ? count : 1 })
-    const label = kind === 'video' ? `${fs.duration ?? 5}s${fs.tier ? ` · ${fs.tier}` : ''}` : count > 1 ? `${count} images` : 'per image'
-    return { credits: e == null ? null : Math.ceil(e * (markup ?? 1) * 1000), label }
-  }
 
   const upload = async (f: File | undefined, apply: (d: string) => void) => {
     if (!f) return
@@ -453,13 +444,13 @@ function Composer({ kind, plan, models, keys, onSubmit, handoff, clearHandoff, m
             {model.draft && <button className={`toggle ${draft ? 'on' : ''}`} title="Low-cost preview render" onClick={() => setDraft(d => !d)}>Draft {draft ? 'on' : 'off'}</button>}
             {kind === 'image' && model.maxCount > 1 && <Menu label={`×${count}`} options={['1', '2', '3', '4'].slice(0, model.maxCount)} value={String(count)} onPick={v => setCount(Number(v))} render={v => `×${v}`} />}
             <span className="spacer" />
-            <span className={`est ${est === 0 ? 'free' : ''}`} title="Price for this creation">{est === 0 ? 'Free' : est == null ? '' : markup != null ? `${fmtCredits(Math.ceil(est * CREDITS_PER_USD))} credits` : `Est. ${fmtCost(est)}`}</span>
+            <span className={`est ${est === 0 ? 'free' : ''}`} title="Price for this creation">{est === 0 ? 'Free' : est == null || markup != null ? '' : `Est. ${fmtCost(est)}`}</span>
             <button className="generate" onClick={go}>Create</button>
           </div>
           {err && <p className="err-line">{err}</p>}
         </div>
       </div>
-      {picker && <ModelPicker models={models} current={model.id} onPick={id => { setModelId(id); setPicker(false) }} onClose={() => setPicker(false)} useCost={markup != null ? useCost : undefined} />}
+      {picker && <ModelPicker models={models} current={model.id} onPick={id => { setModelId(id); setPicker(false) }} onClose={() => setPicker(false)} hidePrices={markup != null} />}
     </div>
   )
 }
@@ -500,7 +491,7 @@ function Slot({ label, img, disabled, onFile, onClear }: { label: string; img: s
 }
 
 type Filter = 'all' | 'free' | 'budget' | 'premium' | 'google'
-function ModelPicker({ models, current, onPick, onClose, useCost }: { models: Model[]; current: string; onPick: (id: string) => void; onClose: () => void; useCost?: (m: Model) => { credits: number | null; label: string } }) {
+function ModelPicker({ models, current, onPick, onClose, hidePrices }: { models: Model[]; current: string; onPick: (id: string) => void; onClose: () => void; hidePrices?: boolean }) {
   const [q, setQ] = useState('')
   const [filter, setFilter] = useState<Filter>('all')
   const [sort, setSort] = useState<'featured' | 'price'>('featured')
@@ -511,7 +502,7 @@ function ModelPicker({ models, current, onPick, onClose, useCost }: { models: Mo
   if (filter === 'google') shown = shown.filter(m => m.provider === 'google')
   if (filter === 'budget') shown = shown.filter(m => m.provider === 'runware' && m.from != null && m.from <= budgetMax)
   if (filter === 'premium') shown = shown.filter(m => m.provider === 'runware' && (m.from == null || m.from > budgetMax))
-  const costOf = (m: Model) => useCost ? (useCost(m).credits ?? 1e12) : (m.provider === 'runware' ? (m.from ?? 99) : -1)
+  const costOf = (m: Model) => m.provider === 'runware' ? (m.from ?? 99) : -1
   if (sort === 'price') shown = [...shown].sort((a, b) => costOf(a) - costOf(b))
   const allFree = models.every(m => m.provider !== 'runware' && m.provider !== 'google')
   const isGoogle = models.every(m => m.provider === 'google')
@@ -525,7 +516,7 @@ function ModelPicker({ models, current, onPick, onClose, useCost }: { models: Mo
         <div className="filters">
           {filters.map(f => <button key={f} className={filter === f ? 'on' : ''} onClick={() => setFilter(f)}>{f === 'all' ? 'All' : f === 'free' ? 'Free' : f === 'budget' ? 'Budget' : f === 'google' ? 'Google AI Studio' : 'Premium'}</button>)}
           <span className="spacer" />
-          {!allFree && !isGoogle && <button className={sort === 'price' ? 'on' : ''} onClick={() => setSort(s => s === 'price' ? 'featured' : 'price')}>{useCost ? 'Fewest credits first' : 'Lowest price first'}</button>}
+          {!allFree && !isGoogle && !hidePrices && <button className={sort === 'price' ? 'on' : ''} onClick={() => setSort(s => s === 'price' ? 'featured' : 'price')}>Lowest price first</button>}
         </div>
         <div className="grid">
           {shown.map(m => {
@@ -538,9 +529,7 @@ function ModelPicker({ models, current, onPick, onClose, useCost }: { models: Mo
                 <span className="maker">{m.maker}</span>
                 <p>{m.tagline}</p>
                 <div className="mfeat">
-                  {useCost && m.provider === 'runware'
-                    ? (() => { const u = useCost(m); return <span className="price use" title="Credits for one creation with your current settings">{u.credits == null ? 'See price' : `${u.credits.toLocaleString('en-US')} credits`}<i>{u.label}</i></span> })()
-                    : <span className={`price ${m.provider !== 'runware' && m.provider !== 'google' ? 'free' : ''}`}>{priceTag(m)}</span>}
+                  {!(hidePrices && m.provider === 'runware') && <span className={`price ${m.provider !== 'runware' && m.provider !== 'google' ? 'free' : ''}`}>{priceTag(m)}</span>}
                   {tiers.length > 0 && <span>{tiers[tiers.length - 1]} max</span>}
                   {durs.length > 0 && <span>up to {Math.max(...durs)}s</span>}
                   {m.audio && <span>audio</span>}
@@ -675,28 +664,54 @@ function Viewer({ job, onClose }: { job: Job; onClose: () => void }) {
 }
 
 const PACKS = [5, 10, 25, 50, 100]
-function CreditsModal({ balance, payments, onClose }: { balance: number; payments: boolean; onClose: () => void }) {
+const AUTO = [10, 25, 50, 100]
+function CreditsModal({ balance, payments, autoOn, autoAmount, onChanged, onClose }: { balance: number; payments: boolean; autoOn: boolean; autoAmount: number; onChanged: () => void; onClose: () => void }) {
+  const [mode, setMode] = useState<'auto' | 'once'>(autoOn ? 'once' : 'auto')
   const [amount, setAmount] = useState(10)
+  const [auto, setAuto] = useState(autoAmount)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
-  const pay = async () => {
+  const go = async (path: string, body: unknown, redirect = true) => {
     setErr(''); setBusy(true)
-    try { const r = await api<{ url: string }>('/api/billing/checkout', {}, { method: 'POST', body: JSON.stringify({ amount }) }); location.href = r.url }
-    catch (e) { setErr((e as Error).message); setBusy(false) }
+    try {
+      const r = await api<{ url?: string }>(path, {}, { method: 'POST', body: JSON.stringify(body) })
+      if (redirect && r.url) { location.href = r.url; return }
+      onChanged(); setBusy(false)
+    } catch (e) { setErr((e as Error).message); setBusy(false) }
   }
   return (
     <div className="overlay" onClick={onClose}><div className="modal small-modal" onClick={e => e.stopPropagation()}>
-      <div className="modal-head"><h3>Get credits</h3><button className="x" onClick={onClose} title="Close"><Close size={16} /></button></div>
+      <div className="modal-head"><h3>Credits</h3><button className="x" onClick={onClose} title="Close"><Close size={16} /></button></div>
       <div className="balance-box"><span>You have</span><b>{fmtCredits(balance)} <small>credits</small></b></div>
-      <p className="modal-sub">Choose a pack. Credits are used for videos, images and designs, and the cost is shown before you create.</p>
-      <div className="packs">{PACKS.map(a => (
-        <button key={a} className={amount === a ? 'on' : ''} onClick={() => setAmount(a)}>
-          <b>{fmtCredits(a * CREDITS_PER_USD)}</b><span>credits</span><em>${a}</em>
-        </button>))}
-      </div>
-      <label className="custom-amt">Or enter an amount <span>$</span><input type="number" min={5} max={1000} value={amount} onChange={e => setAmount(Math.max(0, Math.round(Number(e.target.value) || 0)))} /> = {fmtCredits(amount * CREDITS_PER_USD)} credits</label>
-      {err && <p className="err-line">{err}</p>}
-      <button className="cta wide" disabled={busy || !payments || amount < 5} onClick={pay}>{!payments ? 'Payments coming soon' : busy ? 'Opening secure checkout…' : `Get ${fmtCredits(amount * CREDITS_PER_USD)} credits for $${amount}`}</button>
+      {autoOn ? (
+        <div className="auto-on">
+          <b>Pay as you go is on</b>
+          <p>When your credits run low, we add ${autoAmount} from your saved card automatically.</p>
+          <div className="seg">{AUTO.map(a => <button key={a} className={auto === a ? 'on' : ''} onClick={() => { setAuto(a); go('/api/billing/autopay/amount', { amount: a }, false) }}>${a}</button>)}</div>
+          <button className="ghost small" disabled={busy} onClick={() => go('/api/billing/autopay/off', {}, false)}>Turn off</button>
+        </div>
+      ) : (
+        <div className="seg big">
+          <button className={mode === 'auto' ? 'on' : ''} onClick={() => setMode('auto')}>Pay as you go</button>
+          <button className={mode === 'once' ? 'on' : ''} onClick={() => setMode('once')}>One-time</button>
+        </div>
+      )}
+      {!autoOn && mode === 'auto' && <>
+        <p className="modal-sub">Pay once now and never run out. When your credits run low, we top you up with the same amount from your saved card. Turn it off any time.</p>
+        <div className="packs four">{AUTO.map(a => (
+          <button key={a} className={auto === a ? 'on' : ''} onClick={() => setAuto(a)}><b>${a}</b><span>each top-up</span></button>))}
+        </div>
+        {err && <p className="err-line">{err}</p>}
+        <button className="cta wide" disabled={busy || !payments} onClick={() => go('/api/billing/autopay', { amount: auto })}>{!payments ? 'Payments coming soon' : busy ? 'Opening secure checkout…' : `Start with $${auto}`}</button>
+      </>}
+      {(autoOn || mode === 'once') && <>
+        <p className="modal-sub">{autoOn ? 'Or add extra credits now:' : 'Buy credits once. No card is saved.'}</p>
+        <div className="packs">{PACKS.map(a => (
+          <button key={a} className={amount === a ? 'on' : ''} onClick={() => setAmount(a)}><b>${a}</b><span>{fmtCredits(a * CREDITS_PER_USD)} credits</span></button>))}
+        </div>
+        {err && <p className="err-line">{err}</p>}
+        <button className="cta wide" disabled={busy || !payments || amount < 5} onClick={() => go('/api/billing/checkout', { amount })}>{!payments ? 'Payments coming soon' : busy ? 'Opening secure checkout…' : `Pay $${amount}`}</button>
+      </>}
       <p className="fine">Secure card payment by Dodo Payments.</p>
     </div></div>
   )

@@ -84,9 +84,17 @@ export async function charge(req, res, costUSD, note) {
   if (costUSD == null || !Number.isFinite(costUSD)) { res.status(400).json({ error: "This option can't be priced right now. Try another setting or model." }); return null; }
   const out = await rpc("cz_charge", { p_uid: user.id, p_cost: Math.ceil(costUSD * MICRO), p_ref: null, p_note: String(note).slice(0, 200) });
   if (!out.ok) {
+    if (await autoTopup(user.id)) {
+      res.status(402).json({ error: "We're adding credits from your saved card. Try again in a few seconds.", code: "topping_up" });
+      return null;
+    }
     res.status(402).json({ error: `Not enough credits. This needs ${money(out.price)} and you have ${money(out.balance || 0)}.`, code: "credit", price: out.price, balance: out.balance });
     return null;
   }
+  // Top up early so the balance rarely runs out mid-project.
+  rpc("cz_me", { p_uid: user.id }).then(me => {
+    if (me.auto_on && me.balance < me.auto_amount_cents * 10000 * 0.3) autoTopup(user.id);
+  }).catch(() => {});
   return { user, ledger: out.ledger, price: out.price, balance: out.balance };
 }
 export const settle = (ledger, actualUSD) => rpc("cz_settle", { p_ledger: ledger, p_actual_cost: Math.ceil(actualUSD * MICRO) }).catch(e => console.error(e.message));
@@ -97,9 +105,9 @@ export const pending = new Map(); // taskUUID -> { ledger, at }
 setInterval(() => { const cut = Date.now() - 3 * 3600_000; for (const [k, v] of pending) if (v.at < cut) pending.delete(k); }, 600_000).unref();
 
 // ---- Dodo Payments --------------------------------------------------------
-async function dodo(pathname, body) {
+async function dodo(pathname, body, method = "POST") {
   const r = await fetch(`${DODO_BASE}${pathname}`, {
-    method: "POST", headers: { Authorization: `Bearer ${DODO_KEY}`, "Content-Type": "application/json" }, body: JSON.stringify(body),
+    method, headers: { Authorization: `Bearer ${DODO_KEY}`, "Content-Type": "application/json" }, body: JSON.stringify(body),
   });
   const out = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(`Dodo ${pathname}: ${r.status} ${JSON.stringify(out).slice(0, 300)}`);
@@ -107,7 +115,7 @@ async function dodo(pathname, body) {
 }
 async function creditProduct() {
   if (process.env.DODO_PRODUCT_ID) return process.env.DODO_PRODUCT_ID;
-  const existing = await rpc("cz_admin_product", { p_product: null });
+  const existing = await rpc("cz_admin_product", { p_product: null, p_kind: "once" });
   if (existing) return existing;
   const p = await dodo("/products", {
     name: "Clipeazy credits", description: "Prepaid credit for AI video, image and design generation on Clipeazy.",
@@ -116,8 +124,37 @@ async function creditProduct() {
   });
   const id = p.product_id || p.id;
   if (!id) throw new Error("Dodo did not return a product id");
-  await rpc("cz_admin_product", { p_product: id });
+  await rpc("cz_admin_product", { p_product: id, p_kind: "once" });
   return id;
+}
+// Pay-as-you-go: an on-demand subscription lets us charge the saved card when credits run low.
+async function autopayProduct() {
+  if (process.env.DODO_SUB_PRODUCT_ID) return process.env.DODO_SUB_PRODUCT_ID;
+  const existing = await rpc("cz_admin_product", { p_product: null, p_kind: "sub" });
+  if (existing) return existing;
+  const p = await dodo("/products", {
+    name: "Clipeazy pay as you go", description: "Adds credits to your Clipeazy account automatically when they run low. Cancel any time.",
+    tax_category: "digital_products",
+    price: { type: "recurring_price", currency: "USD", price: 1000, discount_bps: 0, purchasing_power_parity: false, tax_inclusive: false,
+      payment_frequency_count: 1, payment_frequency_interval: "Year", subscription_period_count: 10, subscription_period_interval: "Year" },
+  });
+  const id = p.product_id || p.id;
+  if (!id) throw new Error("Dodo did not return a product id");
+  await rpc("cz_admin_product", { p_product: id, p_kind: "sub" });
+  return id;
+}
+const AUTO_AMOUNTS = [10, 25, 50, 100];
+/** Charges the user's saved card for their auto top-up amount, at most once every few minutes. */
+export async function autoTopup(uid) {
+  if (!DODO_KEY) return false;
+  try {
+    const c = await rpc("cz_auto_claim", { p_uid: uid });
+    if (!c?.ok) return false;
+    await dodo(`/subscriptions/${encodeURIComponent(c.sub)}/charge`, {
+      product_price: c.amount_cents, product_currency: "USD", product_description: "Clipeazy credits (pay as you go)", metadata: { uid, kind: "auto" },
+    });
+    return true;
+  } catch (e) { console.error("auto top-up:", e.message); return false; }
 }
 function verifyDodo(raw, h) {
   if (!DODO_WEBHOOK) return false;
@@ -141,9 +178,19 @@ export function billingRoutes(limit) {
     if (!verifyDodo(raw, req.headers)) return res.status(401).json({ error: "bad signature" });
     let ev; try { ev = JSON.parse(raw); } catch { return res.status(400).end(); }
     try {
+      const d = ev.data || {};
+      const subId = d.subscription_id || null;
+      if (ev.type === "subscription.active" && subId && /^[0-9a-f-]{36}$/i.test(d.metadata?.uid || "")) {
+        const amt = Math.round(Number(d.metadata?.amount) * 100);
+        await rpc("cz_auto_set", { p_uid: d.metadata.uid, p_sub: subId, p_on: true, p_amount: AUTO_AMOUNTS.includes(amt / 100) ? amt : null });
+      }
+      if (["subscription.cancelled", "subscription.expired", "subscription.failed"].includes(ev.type) && subId) {
+        const uid = d.metadata?.uid || await rpc("cz_uid_by_sub", { p_sub: subId });
+        if (uid) await rpc("cz_auto_set", { p_uid: uid, p_sub: null, p_on: false, p_amount: null });
+      }
+      if (ev.type === "payment.failed") console.error("payment failed", d.payment_id, subId, d.metadata?.kind);
       if (ev.type === "payment.succeeded") {
-        const d = ev.data || {};
-        const uid = d.metadata?.uid;
+        const uid = d.metadata?.uid || (subId ? await rpc("cz_uid_by_sub", { p_sub: subId }) : null);
         const paid = Number(d.total_amount);
         const currency = (d.currency || "USD").toUpperCase();
         if (uid && /^[0-9a-f-]{36}$/i.test(uid) && paid > 0 && currency === "USD") {
@@ -162,7 +209,8 @@ export function billingRoutes(limit) {
     if (!user) return res.json({ enabled: true, signedIn: false });
     try {
       const me = await rpc("cz_me", { p_uid: user.id });
-      res.json({ enabled: true, signedIn: true, balance: me.balance, markup: me.markup, fee: Number(me.fee) || 0, isAdmin: isAdmin(user), payments: !!DODO_KEY });
+      res.json({ enabled: true, signedIn: true, balance: me.balance, markup: me.markup, fee: Number(me.fee) || 0, isAdmin: isAdmin(user), payments: !!DODO_KEY,
+        autoOn: !!me.auto_on, autoAmount: (me.auto_amount_cents || 1000) / 100 });
     } catch (e) { console.error(e.message); res.status(502).json({ error: "Couldn't load your balance." }); }
   });
 
@@ -183,6 +231,44 @@ export function billingRoutes(limit) {
       if (!out.checkout_url) throw new Error("no checkout_url");
       res.json({ url: out.checkout_url });
     } catch (e) { console.error(e.message); res.status(502).json({ error: "Couldn't open the payment page. Try again." }); }
+  });
+
+  // Pay as you go: pay the first amount now and save the card for automatic top-ups.
+  r.post("/autopay", limit(10, 60_000), async (req, res) => {
+    const user = await userOf(req);
+    if (!user) return res.status(401).json({ error: "Please sign in first." });
+    if (!DODO_KEY) return res.status(503).json({ error: "Payments aren't switched on yet." });
+    const dollars = Number(req.body?.amount);
+    if (!AUTO_AMOUNTS.includes(dollars)) return res.status(400).json({ error: "Choose $10, $25, $50 or $100." });
+    try {
+      const product = await autopayProduct();
+      const out = await dodo("/checkouts", {
+        product_cart: [{ product_id: product, quantity: 1 }],
+        customer: { email: user.email },
+        subscription_data: { on_demand: { mandate_only: false, product_price: dollars * 100, product_currency: "USD", product_description: "Clipeazy credits (pay as you go)" } },
+        metadata: { uid: user.id, kind: "autopay", amount: String(dollars) },
+        return_url: `${PUBLIC_URL}/?topup=done`,
+      });
+      if (!out.checkout_url) throw new Error("no checkout_url");
+      res.json({ url: out.checkout_url });
+    } catch (e) { console.error(e.message); res.status(502).json({ error: "Couldn't open the payment page. Try again." }); }
+  });
+  r.post("/autopay/off", limit(10, 60_000), async (req, res) => {
+    const user = await userOf(req);
+    if (!user) return res.status(401).json({ error: "Please sign in first." });
+    try {
+      const me = await rpc("cz_me", { p_uid: user.id });
+      if (me.sub) await dodo(`/subscriptions/${encodeURIComponent(me.sub)}`, { status: "cancelled" }, "PATCH").catch(e => console.error(e.message));
+      await rpc("cz_auto_set", { p_uid: user.id, p_sub: null, p_on: false, p_amount: null });
+      res.json({ ok: true });
+    } catch (e) { console.error(e.message); res.status(502).json({ error: "Couldn't turn it off. Try again." }); }
+  });
+  r.post("/autopay/amount", limit(10, 60_000), async (req, res) => {
+    const user = await userOf(req);
+    const dollars = Number(req.body?.amount);
+    if (!user || !AUTO_AMOUNTS.includes(dollars)) return res.status(400).json({ error: "Choose $10, $25, $50 or $100." });
+    try { await rpc("cz_auto_set", { p_uid: user.id, p_sub: null, p_on: true, p_amount: dollars * 100 }); res.json({ ok: true }); }
+    catch (e) { console.error(e.message); res.status(502).json({ error: "Couldn't save." }); }
   });
 
   // ---- admin ----
