@@ -5,9 +5,10 @@ import { accessToken, currentUser, deleteFromLibrary, initCloud, loadLibrary, lo
 import type { User } from '@supabase/supabase-js'
 import Design from './Design'
 import Admin from './Admin'
+import Avatar from './Avatar'
 import { Chevron, Close, Download, Lock, Play, Plus } from './icons'
 
-type Tab = Kind | 'design' | 'library' | 'admin'
+type Tab = Kind | 'avatar' | 'design' | 'library' | 'admin'
 type Me = { balance: number; markup: number; fee: number; isAdmin: boolean; payments: boolean; autoOn: boolean; autoAmount: number }
 setAuthGetter(accessToken)
 type Plan = 'all' | 'google'
@@ -187,7 +188,8 @@ export default function App() {
     setKeys(keyStore.get())
     setJobs(js => js.filter(j => !j.saved))
   }
-  const visible = tab === 'library' ? jobs : jobs.filter(j => j.kind === tab && j.provider !== 'claude')
+  const isAvatar = (j: Job) => j.modelId.startsWith('avatar-')
+  const visible = tab === 'library' ? jobs : tab === 'avatar' ? jobs.filter(isAvatar) : jobs.filter(j => j.kind === tab && j.provider !== 'claude' && !isAvatar(j))
   const spent = jobs.reduce((s, j) => s + j.outputs.reduce((a, o) => a + (o.cost ?? 0), 0), 0)
   const freeCount = jobs.filter(j => j.status === 'success' && j.provider && !['runware', 'google', 'claude'].includes(j.provider)).length
   const anyKey = !!(keys.runware || keys.cfToken || keys.google || keys.anthropic)
@@ -197,8 +199,8 @@ export default function App() {
       <header className="top">
         <div className="brand" onClick={() => setTab('video')}><img src="/brand/clipeazy-logo-dark.svg" alt="Clipeazy" height={28} /></div>
         <nav className="tabs">
-          {(['video', 'image', 'design', 'library', ...(me?.isAdmin ? ['admin'] : [])] as Tab[]).map(t => (
-            <button key={t} className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>{t === 'video' ? 'Video' : t === 'image' ? 'Image' : t === 'design' ? 'Design' : t === 'admin' ? 'Admin' : 'My files'}</button>
+          {(['video', 'image', 'avatar', 'design', 'library', ...(me?.isAdmin ? ['admin'] : [])] as Tab[]).map(t => (
+            <button key={t} className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>{t === 'video' ? 'Video' : t === 'image' ? 'Image' : t === 'avatar' ? 'Avatar' : t === 'design' ? 'Design' : t === 'admin' ? 'Admin' : 'My files'}</button>
           ))}
         </nav>
         <div className="top-right">
@@ -211,6 +213,10 @@ export default function App() {
 
       {syncNote && <div className="note" onClick={() => setSyncNote('')}>{syncNote} <span><Close size={12} /></span></div>}
       {tab === 'admin' && me?.isAdmin ? <main className="design-wrap"><Admin /></main> :
+      tab === 'avatar' ? <main className="design-wrap">
+        <Avatar onCreated={j => { setJobs(js => [j, ...js]); if (bill) refreshMe() }} onBilling={code => { if (code === 'credit') setCredits(true); else if (code === 'signin') setAskSignIn(true); else if (code === 'topping_up') setTimeout(refreshMe, 6000) }} />
+        {visible.length > 0 && <div className="feed av-feed">{visible.map(j => <Card key={j.id} job={j} onOpen={() => setViewer(j)} onRemove={() => remove(j)} onAnimate={() => {}} />)}</div>}
+      </main> :
       tab === 'design' ? <main className="design-wrap"><Design keys={keys} platform={platformDesign} onNeedKey={() => bill ? (user ? setCredits(true) : setAskSignIn(true)) : setShowKey(true)} onSaved={j => { setJobs(js => [j, ...js]); if (bill) refreshMe() }} /></main> :
       <main className="feed-wrap">
         {visible.length === 0 ? <Hero kind={tab === 'image' ? 'image' : 'video'} hasKey={bill || anyKey} onKey={() => setShowKey(true)} onFree={() => setTab('image')} models={models} /> : (

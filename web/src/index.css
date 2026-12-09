@@ -574,3 +574,42 @@ body { background: transparent !important; }
 .auto-on { margin-top: 14px; padding: 16px 18px; border-radius: 18px; background: rgba(143,212,168,.08); border: 1px solid rgba(143,212,168,.25); }
 .auto-on b { color: #8fd4a8; } .auto-on p { margin: 4px 0 4px; color: rgba(255,255,255,.75); font-size: 14px; }
 .auto-on .ghost.small { margin-top: 10px; }
+
+/* ===== Avatar ===== */
+.avatar-wrap { max-width: 1180px; margin: 0 auto; padding: 10px 0 30px; }
+.av-head { text-align: center; margin: 10px 0 26px; }
+.av-head h1 { font-size: clamp(30px, 4vw, 44px); font-weight: 600; letter-spacing: -0.03em; margin: 0 0 10px; color: #fff; }
+.av-head p { color: rgba(255,255,255,.7); font-size: 16px; margin: 0 auto; max-width: 560px; }
+.av-note { border-radius: 16px; padding: 14px 18px; text-align: center; margin-bottom: 16px; color: rgba(255,255,255,.8); }
+.av-grid { display: grid; grid-template-columns: 0.8fr 1.4fr 0.9fr; gap: 16px; align-items: start; }
+.av-card { border-radius: 24px; padding: 22px; display: flex; flex-direction: column; gap: 12px; }
+.step { display: flex; align-items: center; gap: 10px; }
+.step span { display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: var(--grad); color: #fff; font-weight: 700; font-size: 14px; }
+.step b { font-size: 17px; font-weight: 600; }
+.photo-drop, .audio-drop { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; text-align: center; border: 1.5px dashed rgba(255,255,255,.25); border-radius: 18px; min-height: 280px; padding: 20px; cursor: pointer; color: rgba(255,255,255,.85); background: rgba(255,255,255,.03); overflow: hidden; }
+.audio-drop { min-height: 160px; }
+.photo-drop:hover, .audio-drop:hover { border-color: rgba(255,255,255,.5); }
+.photo-drop small, .audio-drop small { color: rgba(255,255,255,.55); font-size: 13px; max-width: 220px; }
+.photo-drop.has { padding: 0; border-style: solid; }
+.photo-drop.has img { width: 100%; height: 100%; object-fit: cover; position: absolute; inset: 0; }
+.photo-drop .x { position: absolute; top: 10px; right: 10px; z-index: 2; background: rgba(0,0,0,.55); border: 0; color: #fff; width: 30px; height: 30px; border-radius: 50%; }
+.av-script { width: 100%; min-height: 130px; resize: vertical; border-radius: 16px; border: 1px solid var(--glass-line); background: rgba(255,255,255,.05); color: #fff; font: inherit; font-size: 15px; padding: 14px; line-height: 1.5; }
+.av-script:focus { outline: none; border-color: rgba(255,255,255,.4); }
+.av-meta { display: flex; gap: 12px; align-items: center; font-size: 13px; color: rgba(255,255,255,.55); }
+.link { background: none; border: 0; color: #ff9cc2; font: inherit; font-size: 13px; cursor: pointer; padding: 0; }
+.voice-head { display: flex; align-items: center; justify-content: space-between; margin-top: 4px; }
+.seg.small { margin: 0; padding: 3px; } .seg.small button { padding: 5px 12px; font-size: 12.5px; }
+.voices { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; max-height: 260px; overflow-y: auto; padding-right: 4px; }
+.voice { display: flex; align-items: center; gap: 10px; padding: 9px 10px; border-radius: 14px; border: 1px solid var(--glass-line); background: rgba(255,255,255,.04); cursor: pointer; }
+.voice.on { border-color: #ff3d8b; background: rgba(255,61,139,.1); }
+.voice b { display: block; font-size: 14px; font-weight: 600; } .voice small { color: rgba(255,255,255,.55); font-size: 12px; text-transform: capitalize; }
+.voice .play { flex-shrink: 0; width: 32px; height: 32px; border-radius: 50%; border: 0; background: rgba(255,255,255,.12); color: #fff; display: grid; place-items: center; cursor: pointer; }
+.voice .play:disabled { opacity: .4; }
+.bars { width: 10px; height: 10px; background: #fff; border-radius: 2px; }
+.quality { display: grid; gap: 8px; }
+.quality button { text-align: left; padding: 14px 16px; border-radius: 16px; border: 1px solid var(--glass-line); background: rgba(255,255,255,.04); color: #fff; font: inherit; cursor: pointer; }
+.quality button b { display: block; font-size: 15px; } .quality button small { color: rgba(255,255,255,.6); font-size: 13px; }
+.quality button.on { border-color: transparent; background: var(--grad); } .quality button.on small { color: rgba(255,255,255,.9); }
+.av-dir { padding: 11px 13px; border-radius: 12px; border: 1px solid var(--glass-line); background: rgba(255,255,255,.05); color: #fff; font: inherit; font-size: 14px; }
+.av-feed { margin-top: 26px; }
+@media (max-width: 960px) { .av-grid { grid-template-columns: 1fr; } .photo-drop { min-height: 220px; } }

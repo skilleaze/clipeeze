@@ -12,6 +12,7 @@ import { accountRoutes, publicConfig } from "./accounts.mjs";
 import { designRoutes } from "./design.mjs";
 import { editorRoutes } from "./editor.mjs";
 import { renderAvailable } from "./render.mjs";
+import { avatarRoutes } from "./avatar.mjs";
 import { billingOn, billingRoutes, platform, charge, settle, refund, pending, estimateUSD, userOf } from "./billing.mjs";
 const PLATFORM = billingOn;
 
@@ -85,6 +86,7 @@ function friendlyError(status, body) {
 const okImage = v => typeof v === "string" && (/^data:image\/(png|jpe?g|webp);base64,[A-Za-z0-9+/=]+$/.test(v) || /^https:\/\/[^\s]{8,2000}$/.test(v));
 
 app.use("/api/billing", billingRoutes(limit));
+app.use("/api/avatar", avatarRoutes({ limit, runware, friendlyError }));
 
 app.get("/api/health", (_req, res) => res.json({ status: "ok" }));
 
