@@ -195,11 +195,19 @@ export async function fileToDataUri(file: File, keepTransparency = false): Promi
   return keepTransparency ? canvas.toDataURL('image/png') : canvas.toDataURL('image/jpeg', 0.9)
 }
 
+let authGetter: () => Promise<string | null> = async () => null
+export const setAuthGetter = (f: () => Promise<string | null>) => { authGetter = f }
+export async function authHeaders(): Promise<Record<string, string>> {
+  const t = await authGetter().catch(() => null)
+  return t ? { Authorization: `Bearer ${t}` } : {}
+}
+export class ApiError extends Error { code?: string; constructor(msg: string, code?: string) { super(msg); this.code = code } }
 export async function api<T>(path: string, headers: Record<string, string>, init?: RequestInit): Promise<T> {
-  const r = await fetch(path, { ...init, headers: { 'Content-Type': 'application/json', ...headers } })
+  const r = await fetch(path, { ...init, headers: { 'Content-Type': 'application/json', ...(await authHeaders()), ...headers } })
   const body = await r.json().catch(() => ({}))
-  if (!r.ok) throw new Error(body.error || `Request failed (${r.status})`)
+  if (!r.ok) throw new ApiError(body.error || `Request failed (${r.status})`, body.code)
   return body as T
 }
+export const fmtUSD = (micro: number) => `$${(micro / 1_000_000).toFixed(2)}`
 
 export const fmtCost = (c: number | null | undefined) => c == null ? '' : c === 0 ? 'Free' : c < 0.01 ? `$${c.toFixed(4).replace(/0+$/, '')}` : `$${c.toFixed(2)}`

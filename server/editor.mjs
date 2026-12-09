@@ -7,7 +7,8 @@ import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
-import { callClaude, DESIGN_MODELS } from "./design.mjs";
+import { callClaude, DESIGN_MODELS, PLATFORM_CLAUDE } from "./design.mjs";
+import { platform, charge, settle, refund, claudeCostUSD, claudeHoldUSD } from "./billing.mjs";
 
 const DIR = path.join(tmpdir(), "clipeeze-edit");
 await fsp.mkdir(DIR, { recursive: true });
@@ -188,8 +189,8 @@ export function editorRoutes(limit) {
   });
 
   r.post("/run", limit(10, 60_000), express.json({ limit: "15mb" }), async (req, res) => {
-    const key = req.get("x-anthropic-key")?.trim();
-    if (!key || !/^sk-ant-[A-Za-z0-9_\-]{20,300}$/.test(key)) return res.status(401).json({ error: "Add your Anthropic API key in Keys first." });
+    const key = PLATFORM_CLAUDE ? platform.anthropic : req.get("x-anthropic-key")?.trim();
+    if (!key || !(PLATFORM_CLAUDE || /^sk-ant-[A-Za-z0-9_\-]{20,300}$/.test(key))) return res.status(401).json({ error: "Add your Anthropic API key in Keys first." });
     const b = req.body || {};
     const clipList = (Array.isArray(b.clips) ? b.clips : []).slice(0, 8).map(id => clips.get(id)).filter(Boolean);
     if (!clipList.length) return res.status(400).json({ error: "Upload at least one clip first (uploads expire after 2 hours)." });
@@ -198,6 +199,9 @@ export function editorRoutes(limit) {
     let logoFile = null;
     const lm = /^data:image\/(png|jpe?g|webp);base64,([A-Za-z0-9+/=]+)$/.exec(b.logo || "");
     if (lm) { logoFile = path.join(DIR, `logo-${randomUUID()}.${lm[1] === "jpeg" ? "jpg" : lm[1]}`); await fsp.writeFile(logoFile, Buffer.from(lm[2], "base64")); }
+    const model = DESIGN_MODELS[b.model] || DESIGN_MODELS.sonnet;
+    let paid = null;
+    if (PLATFORM_CLAUDE) { paid = await charge(req, res, claudeHoldUSD(model, 4000, 60000), `Video edit: ${instruction.slice(0, 80)}`); if (!paid) return; }
     const id = randomUUID();
     const job = { status: "processing", step: "Watching your clips", at: Date.now() };
     jobs.set(id, job);
@@ -212,7 +216,9 @@ export function editorRoutes(limit) {
       }
       content.push({ type: "text", text: `Requested output aspect: ${b.aspect || "decide"}. Logo image provided: ${logoFile ? "yes" : "no"}.\nInstruction: ${instruction}` });
       job.step = "Claude is planning the edit";
-      const text = await callClaude(key, DESIGN_MODELS[b.model] || DESIGN_MODELS.sonnet, SYSTEM, [{ role: "user", content }], 4000);
+      let usage = null;
+      const text = await callClaude(key, model, SYSTEM, [{ role: "user", content }], 4000, u => { usage = u; });
+      if (paid) { await settle(paid.ledger, claudeCostUSD(model, usage)); paid.settled = true; }
       const json = text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1);
       let raw; try { raw = JSON.parse(json); } catch { throw new Error("Claude's edit plan couldn't be read. Try again."); }
       if (["9:16", "16:9", "1:1", "4:5"].includes(b.aspect)) raw.aspect = b.aspect;
@@ -220,7 +226,7 @@ export function editorRoutes(limit) {
       job.plan = plan;
       job.out = await render(job, plan, clipList, logoFile);
       job.status = "success"; job.step = "Done";
-    })().catch(e => { job.status = "error"; job.error = e.status ? e.message : /Claude/.test(e.message) ? e.message : "The edit couldn't be rendered. Try a simpler instruction."; })
+    })().catch(e => { if (paid && !paid.settled) refund(paid.ledger); job.status = "error"; job.error = e.status ? e.message : /Claude/.test(e.message) ? e.message : "The edit couldn't be rendered. Try a simpler instruction."; })
       .finally(() => { if (logoFile) fsp.unlink(logoFile).catch(() => {}); });
   });
 

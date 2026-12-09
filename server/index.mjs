@@ -12,6 +12,8 @@ import { accountRoutes, publicConfig } from "./accounts.mjs";
 import { designRoutes } from "./design.mjs";
 import { editorRoutes } from "./editor.mjs";
 import { renderAvailable } from "./render.mjs";
+import { billingOn, billingRoutes, platform, charge, settle, refund, pending, estimateUSD, userOf } from "./billing.mjs";
+const PLATFORM = billingOn && !!platform.runware;
 
 const RUNWARE = "https://api.runware.ai/v1";
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -82,6 +84,8 @@ function friendlyError(status, body) {
 
 const okImage = v => typeof v === "string" && (/^data:image\/(png|jpe?g|webp);base64,[A-Za-z0-9+/=]+$/.test(v) || /^https:\/\/[^\s]{8,2000}$/.test(v));
 
+app.use("/api/billing", billingRoutes(limit));
+
 app.get("/api/health", (_req, res) => res.json({ status: "ok" }));
 
 app.post("/api/key/check", limit(20, 60_000), express.json({ limit: "4kb" }), async (req, res) => {
@@ -96,7 +100,7 @@ app.post("/api/key/check", limit(20, 60_000), express.json({ limit: "4kb" }), as
 });
 
 app.post("/api/generate", limit(30, 60_000), express.json({ limit: "30mb" }), async (req, res) => {
-  const key = userKey(req);
+  const key = PLATFORM ? platform.runware : userKey(req);
   if (!key) return res.status(401).json({ error: "Add your Runware API key in Settings first." });
   const b = req.body ?? {};
   const model = models[b.modelId];
@@ -116,15 +120,30 @@ app.post("/api/generate", limit(30, 60_000), express.json({ limit: "30mb" }), as
   const taskUUID = randomUUID();
   const built = buildTask(model, choice, taskUUID);
   if (built.error) return res.status(400).json({ error: built.error });
+  let paid = null;
+  if (PLATFORM) {
+    paid = await charge(req, res, estimateUSD(b.modelId, choice), `${model.name || b.modelId}: ${prompt.slice(0, 80)}`);
+    if (!paid) return;
+  }
   try {
     const { status, body } = await runware(key, [built.task]);
     if (status !== 200 || body.errors?.length) {
+      if (paid) await refund(paid.ledger);
       const f = friendlyError(status, body);
-      return res.status(f.status).json({ error: f.error });
+      return res.status(f.status).json({ error: PLATFORM && f.status === 402 ? "The studio is temporarily unavailable. Please try again later." : f.error });
     }
     const rows = Array.isArray(body.data) ? body.data.filter(r => r.taskUUID === taskUUID) : [];
-    res.json({ taskUUID, taskType: built.task.taskType, outputs: collect(rows) });
-  } catch { res.status(502).json({ error: "Couldn't reach Runware. Try again." }); }
+    const outputs = collect(rows);
+    if (paid) {
+      const costs = outputs.map(o => o.cost).filter(c => typeof c === "number");
+      if (outputs.length && costs.length === outputs.length) await settle(paid.ledger, costs.reduce((a, c) => a + c, 0));
+      else pending.set(taskUUID, { ledger: paid.ledger, at: Date.now() });
+    }
+    res.json({ taskUUID, taskType: built.task.taskType, outputs: outputs.map(o => ({ url: o.url, cost: null })), charged: paid?.price ?? null, balance: paid?.balance ?? null });
+  } catch {
+    if (paid) await refund(paid.ledger);
+    res.status(502).json({ error: "Couldn't reach Runware. Try again." });
+  }
 });
 
 function collect(rows) {
@@ -135,7 +154,7 @@ function collect(rows) {
 }
 
 app.get("/api/task/:id", limit(240, 60_000), async (req, res) => {
-  const key = userKey(req);
+  const key = PLATFORM ? platform.runware : userKey(req);
   if (!key) return res.status(401).json({ error: "Missing API key." });
   const id = req.params.id;
   if (!/^[0-9a-f-]{36}$/i.test(id)) return res.status(400).json({ error: "Bad task id." });
@@ -144,12 +163,23 @@ app.get("/api/task/:id", limit(240, 60_000), async (req, res) => {
     const rows = Array.isArray(body.data) ? body.data.filter(r => r.taskUUID === id) : [];
     const errs = Array.isArray(body.errors) ? body.errors.filter(e => !e.taskUUID || e.taskUUID === id) : [];
     const outputs = collect(rows);
-    if (rows.some(r => r.status === "processing")) return res.json({ status: "processing", outputs });
-    if (outputs.length) return res.json({ status: "success", outputs });
+    const strip = list => PLATFORM ? list.map(o => ({ url: o.url, cost: null })) : list;
+    if (rows.some(r => r.status === "processing")) return res.json({ status: "processing", outputs: strip(outputs) });
+    if (outputs.length) {
+      const p = pending.get(id);
+      if (p) {
+        pending.delete(id);
+        const costs = outputs.map(o => o.cost).filter(c => typeof c === "number");
+        if (costs.length) await settle(p.ledger, costs.reduce((a, c) => a + c, 0));
+      }
+      return res.json({ status: "success", outputs: strip(outputs) });
+    }
     if (errs.length || status >= 400) {
       const f = friendlyError(status, body);
       if (errs.some(e => e.code === "taskNotFound")) return res.json({ status: "processing", outputs: [] });
-      return res.json({ status: "error", error: f.error });
+      const p = pending.get(id);
+      if (p) { pending.delete(id); await refund(p.ledger); }
+      return res.json({ status: "error", error: PLATFORM ? `${f.error} You were not charged.` : f.error });
     }
     res.json({ status: "processing", outputs: [] });
   } catch { res.status(502).json({ error: "Couldn't reach Runware." }); }
@@ -159,15 +189,25 @@ app.get("/api/task/:id", limit(240, 60_000), async (req, res) => {
 const FREE_SIZES = { "1:1": [1024, 1024], "16:9": [1344, 768], "9:16": [768, 1344], "4:3": [1152, 864], "3:4": [864, 1152] };
 const LOCAL_URL = (process.env.DRAWTHINGS_URL || "").replace(/\/+$/, "");
 
-app.get("/api/config", (_req, res) => res.json({ local: !!LOCAL_URL, design: renderAvailable, ...publicConfig() }));
+app.get("/api/config", (_req, res) => res.json({ local: !!LOCAL_URL, design: renderAvailable, billing: PLATFORM, freeCloud: !!(billingOn && platform.cfToken && platform.cfAccount), platformDesign: !!(billingOn && platform.anthropic), ...publicConfig() }));
 
 // Cloudflare Workers AI: every Cloudflare account gets a free daily allowance.
 // The visitor's own account ID + token are used per request and never stored.
 // ~1 megapixel sizes (multiples of 16) for FLUX.2 Klein
 const CF_SIZES = { "1:1": [1024, 1024], "16:9": [1344, 768], "9:16": [768, 1344], "4:3": [1152, 864], "3:4": [864, 1152], "3:2": [1248, 832], "2:3": [832, 1248], "4:5": [896, 1120], "5:4": [1120, 896], "21:9": [1536, 656] };
+const cfDaily = new Map(); const CF_FREE_PER_DAY = Number(process.env.CF_FREE_PER_DAY) || 10;
+setInterval(() => { const d = new Date().toISOString().slice(0, 10); for (const k of cfDaily.keys()) if (!k.endsWith(d)) cfDaily.delete(k); }, 3600_000).unref();
 app.post("/api/free/cloudflare", limit(20, 60_000), express.json({ limit: "16kb" }), async (req, res) => {
-  const token = req.get("x-cf-token")?.trim();
-  const accountId = typeof req.body?.accountId === "string" ? req.body.accountId.trim() : "";
+  const usePlatform = billingOn && platform.cfToken && platform.cfAccount;
+  if (usePlatform) {
+    const u = await userOf(req);
+    if (!u) return res.status(401).json({ error: "Please sign in with Google to create.", code: "signin" });
+    const day = new Date().toISOString().slice(0, 10), k = `cf:${u.id}:${day}`;
+    const n = (cfDaily.get(k) || 0) + 1; cfDaily.set(k, n);
+    if (n > CF_FREE_PER_DAY) return res.status(429).json({ error: `You've used today's ${CF_FREE_PER_DAY} free images. Try a paid model or come back tomorrow.` });
+  }
+  const token = usePlatform ? platform.cfToken : req.get("x-cf-token")?.trim();
+  const accountId = usePlatform ? platform.cfAccount : typeof req.body?.accountId === "string" ? req.body.accountId.trim() : "";
   const prompt = typeof req.body?.prompt === "string" ? req.body.prompt.trim().slice(0, 2048) : "";
   if (!token || !/^[A-Za-z0-9_\-]{20,200}$/.test(token) || !/^[a-f0-9]{32}$/i.test(accountId))
     return res.status(401).json({ error: "Add your free Cloudflare account ID and API token in Keys first." });

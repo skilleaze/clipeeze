@@ -1,0 +1,212 @@
+// Billing: everyone uses the platform's own provider keys. Each signed-in user has a
+// prepaid balance (topped up with Dodo Payments) and a markup the admin sets.
+// Money moves only through Postgres functions that require BILLING_SECRET.
+import express from "express";
+import { createHmac, timingSafeEqual } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import path from "node:path";
+
+const SB_URL = (process.env.SUPABASE_URL || "").replace(/\/+$/, "");
+const SB_KEY = process.env.SUPABASE_KEY || "";
+const SECRET = process.env.BILLING_SECRET || "";
+const ADMINS = (process.env.ADMIN_EMAILS || "").split(",").map(s => s.trim().toLowerCase()).filter(Boolean);
+export const platform = {
+  runware: process.env.RUNWARE_API_KEY || "",
+  anthropic: process.env.ANTHROPIC_API_KEY || "",
+  cfAccount: process.env.CF_ACCOUNT_ID || "",
+  cfToken: process.env.CF_API_TOKEN || "",
+};
+const DODO_KEY = process.env.DODO_API_KEY || "";
+const DODO_WEBHOOK = process.env.DODO_WEBHOOK_SECRET || "";
+const DODO_BASE = process.env.DODO_MODE === "live" ? "https://live.dodopayments.com" : "https://test.dodopayments.com";
+const PUBLIC_URL = (process.env.PUBLIC_URL || "https://clipeeze-production.up.railway.app").replace(/\/+$/, "");
+
+export const billingOn = !!(SB_URL && SB_KEY && SECRET);
+export const MICRO = 1_000_000;
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const catalog = Object.fromEntries(JSON.parse(readFileSync(path.join(here, "catalog.json"), "utf8")).map(m => [m.id, m]));
+
+async function rpc(fn, args) {
+  const r = await fetch(`${SB_URL}/rest/v1/rpc/${fn}`, {
+    method: "POST",
+    headers: { apikey: SB_KEY, Authorization: `Bearer ${SB_KEY}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ p_secret: SECRET, ...args }),
+  });
+  const body = await r.json().catch(() => null);
+  if (!r.ok) throw new Error(`billing ${fn}: ${r.status} ${JSON.stringify(body).slice(0, 200)}`);
+  return body;
+}
+
+export async function userOf(req) {
+  const token = (req.get("authorization") || "").replace(/^Bearer\s+/i, "");
+  if (!token || token.length > 4000 || !SB_URL) return null;
+  const r = await fetch(`${SB_URL}/auth/v1/user`, { headers: { apikey: SB_KEY, Authorization: `Bearer ${token}` } });
+  if (!r.ok) return null;
+  const u = await r.json();
+  return u?.id ? { id: u.id, email: (u.email || "").toLowerCase() } : null;
+}
+const isAdmin = u => !!u && ADMINS.includes(u.email);
+
+// Provider cost estimate in USD for a Runware model + choice (same rules the studio shows).
+export function estimateUSD(modelId, c) {
+  const m = catalog[modelId];
+  if (!m || m.provider !== "runware" || !m.rates?.length) return null;
+  const lc = r => r.label.toLowerCase();
+  let pool = m.rates;
+  const by = f => { const p = pool.filter(f); if (p.length) pool = p; };
+  by(r => lc(r).includes("draft") === !!c.draft);
+  if (c.tier) by(r => lc(r).includes(String(c.tier).toLowerCase()));
+  if (m.audio) by(r => c.audio ? /audio/.test(lc(r)) && !/no audio|without audio/.test(lc(r)) : !/audio/.test(lc(r)) || /no audio|without audio/.test(lc(r)));
+  if (c.aspect) by(r => lc(r).includes(c.aspect));
+  const unit = Math.max(...pool.map(r => r.amount));
+  return m.kind === "video" ? unit * (c.duration || 5) : unit * (c.count || 1);
+}
+
+// Claude prices, USD per million tokens (input, output).
+const CLAUDE_PRICES = { "claude-opus-5-5": [4, 20], "claude-sonnet-5-5": [2, 10], "claude-haiku-5-5": [0.1, 0.5] };
+export const claudeCostUSD = (model, usage) => {
+  const [i, o] = CLAUDE_PRICES[model] || [4, 20];
+  return ((usage?.input_tokens || 0) * i + (usage?.output_tokens || 0) * o) / 1e6;
+};
+export const claudeHoldUSD = (model, maxOut, inputGuess = 20000) => {
+  const [i, o] = CLAUDE_PRICES[model] || [4, 20];
+  return (inputGuess * i + maxOut * o) / 1e6;
+};
+
+const money = n => `$${(n / MICRO).toFixed(2)}`;
+
+/** Takes payment before a generation. Sends the error response itself and returns null when it can't. */
+export async function charge(req, res, costUSD, note) {
+  const user = await userOf(req);
+  if (!user) { res.status(401).json({ error: "Please sign in with Google to create.", code: "signin" }); return null; }
+  if (costUSD == null || !Number.isFinite(costUSD)) { res.status(400).json({ error: "This option can't be priced right now. Try another setting or model." }); return null; }
+  const out = await rpc("cz_charge", { p_uid: user.id, p_cost: Math.ceil(costUSD * MICRO), p_ref: null, p_note: String(note).slice(0, 200) });
+  if (!out.ok) {
+    res.status(402).json({ error: `Not enough credit. This costs ${money(out.price)} and your balance is ${money(out.balance || 0)}.`, code: "credit", price: out.price, balance: out.balance });
+    return null;
+  }
+  return { user, ledger: out.ledger, price: out.price, balance: out.balance };
+}
+export const settle = (ledger, actualUSD) => rpc("cz_settle", { p_ledger: ledger, p_actual_cost: Math.ceil(actualUSD * MICRO) }).catch(e => console.error(e.message));
+export const refund = (ledger, note) => rpc("cz_refund", { p_ledger: ledger, p_note: note || null }).catch(e => console.error(e.message));
+
+// Runware tasks finish later: remember which charge belongs to which task.
+export const pending = new Map(); // taskUUID -> { ledger, at }
+setInterval(() => { const cut = Date.now() - 3 * 3600_000; for (const [k, v] of pending) if (v.at < cut) pending.delete(k); }, 600_000).unref();
+
+// ---- Dodo Payments --------------------------------------------------------
+async function dodo(pathname, body) {
+  const r = await fetch(`${DODO_BASE}${pathname}`, {
+    method: "POST", headers: { Authorization: `Bearer ${DODO_KEY}`, "Content-Type": "application/json" }, body: JSON.stringify(body),
+  });
+  const out = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(`Dodo ${pathname}: ${r.status} ${JSON.stringify(out).slice(0, 300)}`);
+  return out;
+}
+async function creditProduct() {
+  if (process.env.DODO_PRODUCT_ID) return process.env.DODO_PRODUCT_ID;
+  const existing = await rpc("cz_admin_product", { p_product: null });
+  if (existing) return existing;
+  const p = await dodo("/products", {
+    name: "Clipeazy credits", description: "Prepaid credit for AI video, image and design generation on Clipeazy.",
+    tax_category: "digital_products",
+    price: { type: "one_time_price", currency: "USD", price: 500, discount_bps: 0, purchasing_power_parity: false, pay_what_you_want: true, suggested_price: 1000, tax_inclusive: false },
+  });
+  const id = p.product_id || p.id;
+  if (!id) throw new Error("Dodo did not return a product id");
+  await rpc("cz_admin_product", { p_product: id });
+  return id;
+}
+function verifyDodo(raw, h) {
+  if (!DODO_WEBHOOK) return false;
+  const id = h["webhook-id"], ts = h["webhook-timestamp"], sigs = h["webhook-signature"];
+  if (!id || !ts || !sigs || Math.abs(Date.now() / 1000 - Number(ts)) > 300) return false;
+  const key = Buffer.from(DODO_WEBHOOK.replace(/^whsec_/, ""), "base64");
+  const expect = createHmac("sha256", key).update(`${id}.${ts}.${raw}`).digest();
+  return String(sigs).split(" ").some(s => {
+    const v = s.split(",")[1]; if (!v) return false;
+    const got = Buffer.from(v, "base64");
+    return got.length === expect.length && timingSafeEqual(got, expect);
+  });
+}
+
+export function billingRoutes(limit) {
+  const r = express.Router();
+
+  // Raw body for signature checks: must come before any JSON parser.
+  r.post("/webhook", express.raw({ type: "*/*", limit: "1mb" }), async (req, res) => {
+    const raw = req.body?.toString("utf8") || "";
+    if (!verifyDodo(raw, req.headers)) return res.status(401).json({ error: "bad signature" });
+    let ev; try { ev = JSON.parse(raw); } catch { return res.status(400).end(); }
+    try {
+      if (ev.type === "payment.succeeded") {
+        const d = ev.data || {};
+        const uid = d.metadata?.uid;
+        const paid = Number(d.total_amount);
+        const currency = (d.currency || "USD").toUpperCase();
+        if (uid && /^[0-9a-f-]{36}$/i.test(uid) && paid > 0 && currency === "USD") {
+          await rpc("cz_topup", { p_uid: uid, p_paid_cents: paid, p_payment_id: String(d.payment_id) });
+        } else console.error("topup skipped", { uid, paid, currency });
+      }
+      res.json({ ok: true });
+    } catch (e) { console.error(e.message); res.status(500).json({ error: "retry" }); }
+  });
+
+  r.use(express.json({ limit: "16kb" }));
+
+  r.get("/me", limit(120, 60_000), async (req, res) => {
+    if (!billingOn) return res.json({ enabled: false });
+    const user = await userOf(req);
+    if (!user) return res.json({ enabled: true, signedIn: false });
+    try {
+      const me = await rpc("cz_me", { p_uid: user.id });
+      res.json({ enabled: true, signedIn: true, balance: me.balance, markup: me.markup, isAdmin: isAdmin(user), payments: !!DODO_KEY });
+    } catch (e) { console.error(e.message); res.status(502).json({ error: "Couldn't load your balance." }); }
+  });
+
+  r.post("/checkout", limit(10, 60_000), async (req, res) => {
+    const user = await userOf(req);
+    if (!user) return res.status(401).json({ error: "Please sign in first." });
+    if (!DODO_KEY) return res.status(503).json({ error: "Payments aren't switched on yet." });
+    const dollars = Number(req.body?.amount);
+    if (!Number.isFinite(dollars) || dollars < 5 || dollars > 1000) return res.status(400).json({ error: "Choose an amount between $5 and $1,000." });
+    try {
+      const product = await creditProduct();
+      const out = await dodo("/checkouts", {
+        product_cart: [{ product_id: product, quantity: 1, amount: Math.round(dollars * 100) }],
+        customer: { email: user.email },
+        metadata: { uid: user.id },
+        return_url: `${PUBLIC_URL}/?topup=done`,
+      });
+      if (!out.checkout_url) throw new Error("no checkout_url");
+      res.json({ url: out.checkout_url });
+    } catch (e) { console.error(e.message); res.status(502).json({ error: "Couldn't open the payment page. Try again." }); }
+  });
+
+  // ---- admin ----
+  const admin = async (req, res, next) => { const u = await userOf(req); if (!isAdmin(u)) return res.status(403).json({ error: "Admins only." }); req.admin = u; next(); };
+  r.get("/admin", limit(60, 60_000), admin, async (_req, res) => {
+    try { res.json(await rpc("cz_admin_overview", {})); } catch (e) { console.error(e.message); res.status(502).json({ error: "Couldn't load." }); }
+  });
+  r.post("/admin/settings", limit(30, 60_000), admin, async (req, res) => {
+    const d = Number(req.body?.defaultMarkup), fp = Number(req.body?.feePct), ff = Number(req.body?.feeFixedCents);
+    if (![d, fp, ff].every(Number.isFinite) || d < 0 || d > 100 || fp < 0 || fp > 30 || ff < 0 || ff > 500) return res.status(400).json({ error: "Check the numbers." });
+    try { await rpc("cz_admin_settings", { p_default: Math.round(d), p_fee_pct: fp, p_fee_fixed: Math.round(ff) }); res.json({ ok: true }); }
+    catch (e) { console.error(e.message); res.status(502).json({ error: "Couldn't save." }); }
+  });
+  r.post("/admin/markup", limit(60, 60_000), admin, async (req, res) => {
+    const uid = req.body?.uid; const m = req.body?.markup;
+    if (!/^[0-9a-f-]{36}$/i.test(uid || "") || !(m === null || (Number.isInteger(m) && m >= 0 && m <= 100))) return res.status(400).json({ error: "Bad request." });
+    try { await rpc("cz_admin_markup", { p_uid: uid, p_markup: m }); res.json({ ok: true }); }
+    catch (e) { console.error(e.message); res.status(502).json({ error: "Couldn't save." }); }
+  });
+  r.post("/admin/adjust", limit(30, 60_000), admin, async (req, res) => {
+    const uid = req.body?.uid; const usd = Number(req.body?.usd);
+    if (!/^[0-9a-f-]{36}$/i.test(uid || "") || !Number.isFinite(usd) || Math.abs(usd) > 10000 || usd === 0) return res.status(400).json({ error: "Bad amount." });
+    try { res.json(await rpc("cz_admin_adjust", { p_uid: uid, p_amount: Math.round(usd * MICRO), p_note: `Admin (${req.admin.email}): ${String(req.body?.note || "manual").slice(0, 100)}` })); }
+    catch (e) { console.error(e.message); res.status(502).json({ error: "Couldn't save." }); }
+  });
+  return r;
+}

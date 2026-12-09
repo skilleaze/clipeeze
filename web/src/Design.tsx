@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { fileToDataUri, putBlob } from './lib'
+import { ApiError, authHeaders, fileToDataUri, putBlob } from './lib'
 import { Close, Download, Plus, Replay } from './icons'
 import type { Job, Keys } from './lib'
 
@@ -20,15 +20,15 @@ const MOTION_IDEAS = ['10s promo: brand name reveal, three key benefits, call-to
 const EDIT_IDEAS = ['Make a 30-second vertical reel from the best moments', 'Cut to 15 seconds, add a big title at the start and a call-to-action at the end', 'Remove the dull parts, speed up slow sections, add my logo top-right']
 
 async function api(path: string, headers: Record<string, string>, body: unknown) {
-  const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) })
-  if (!r.ok) { const b = await r.json().catch(() => ({})); throw new Error(b.error || `Request failed (${r.status})`) }
+  const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(await authHeaders()), ...headers }, body: JSON.stringify(body) })
+  if (!r.ok) { const b = await r.json().catch(() => ({})); throw new ApiError(b.error || `Request failed (${r.status})`, b.code) }
   return r
 }
 
-export default function Design({ keys, onNeedKey, onSaved }: { keys: Keys; onNeedKey: () => void; onSaved: (j: Job) => void }) {
+export default function Design({ keys, onNeedKey, onSaved, platform = false }: { keys: Keys; onNeedKey: () => void; onSaved: (j: Job) => void; platform?: boolean }) {
   const [mode, setMode] = useState<Mode>(() => (localStorage.getItem('clipeeze.design.mode') as Mode) || 'poster')
   useEffect(() => { localStorage.setItem('clipeeze.design.mode', mode) }, [mode])
-  const anthropic = (keys as Keys & { anthropic?: string }).anthropic || ''
+  const anthropic = platform ? 'platform' : (keys as Keys & { anthropic?: string }).anthropic || ''
   return (
     <div className="design">
       <div className="design-modes">
@@ -36,7 +36,7 @@ export default function Design({ keys, onNeedKey, onSaved }: { keys: Keys; onNee
         <span className="spacer" />
         <span className="hint">Powered by Claude</span>
       </div>
-      {!anthropic && <div className="needkey"><span>Add your Anthropic API key to use Design. You pay Anthropic directly, usually a few cents per design.</span><button className="cta small" onClick={onNeedKey}>Add key</button></div>}
+      {!anthropic && !platform && <div className="needkey"><span>Add your Anthropic API key to use Design. You pay Anthropic directly, usually a few cents per design.</span><button className="cta small" onClick={onNeedKey}>Add key</button></div>}
       {mode === 'edit' ? <VideoEditor apiKey={anthropic} onNeedKey={onNeedKey} onSaved={onSaved} /> : <Designer key={mode} kind={mode} apiKey={anthropic} onNeedKey={onNeedKey} onSaved={onSaved} />}
     </div>
   )

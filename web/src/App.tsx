@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { allModels, api, deleteMedia, putBlob, estimate, fileToDataUri, fixSettings, fmtCost, getMedia, keyStore, loadJobs, pollinations, pollinationsWait, priceTag, putMedia, saveJobs, toDataUri } from './lib'
+import { ApiError, allModels, api, authHeaders, fmtUSD, setAuthGetter, deleteMedia, putBlob, estimate, fileToDataUri, fixSettings, fmtCost, getMedia, keyStore, loadJobs, pollinations, pollinationsWait, priceTag, putMedia, saveJobs, toDataUri } from './lib'
 import type { Job, Keys, Kind, Model, ModeKey, Settings } from './lib'
-import { currentUser, deleteFromLibrary, initCloud, loadLibrary, loadVault, onAuth, saveToLibrary, saveVault, signInWithGoogle, signOut, signedUrl } from './cloud'
+import { accessToken, currentUser, deleteFromLibrary, initCloud, loadLibrary, loadVault, onAuth, saveToLibrary, saveVault, signInWithGoogle, signOut, signedUrl } from './cloud'
 import type { User } from '@supabase/supabase-js'
 import Design from './Design'
+import Admin from './Admin'
 import { Chevron, Close, Download, Lock, Play, Plus } from './icons'
 
-type Tab = Kind | 'design' | 'library'
+type Tab = Kind | 'design' | 'library' | 'admin'
+type Me = { balance: number; markup: number; isAdmin: boolean; payments: boolean }
+setAuthGetter(accessToken)
 type Plan = 'all' | 'google'
 const ASPECT_ICON: Record<string, [number, number]> = { '16:9': [22, 12.4], '9:16': [12.4, 22], '1:1': [16, 16], '4:3': [20, 15], '3:4': [15, 20], '21:9': [24, 10.3], '3:2': [21, 14], '2:3': [14, 21], '4:5': [16, 20], '5:4': [20, 16] }
 
@@ -19,7 +22,13 @@ export default function App() {
   const [handoff, setHandoff] = useState<string | null>(null)
   const [viewer, setViewer] = useState<Job | null>(null)
   const plan: Plan = 'all'
-  const models = useMemo(() => allModels(local), [local])
+  const [bill, setBill] = useState(false)
+  const [freeCloud, setFreeCloud] = useState(false)
+  const [platformDesign, setPlatformDesign] = useState(false)
+  const [me, setMe] = useState<Me | null>(null)
+  const [credits, setCredits] = useState(false)
+  const [askSignIn, setAskSignIn] = useState(false)
+  const models = useMemo(() => allModels(local).filter(m => !bill || (m.provider !== 'google' && m.provider !== 'local' && (m.provider !== 'cloudflare' || freeCloud))), [local, bill, freeCloud])
 
   const [user, setUser] = useState<User | null>(null)
   const [cloudOn, setCloudOn] = useState(false)
@@ -27,7 +36,7 @@ export default function App() {
   useEffect(() => {
     let off = () => {}
     fetch('/api/config').then(r => r.json()).then(async c => {
-      setLocal(!!c.local)
+      setLocal(!!c.local); setBill(!!c.billing); setFreeCloud(!!c.freeCloud); setPlatformDesign(!!c.platformDesign)
       if (initCloud(c.supabaseUrl, c.supabaseKey)) {
         setCloudOn(true)
         setUser(await currentUser())
@@ -60,6 +69,22 @@ export default function App() {
     return () => { cancelled = true }
   }, [userId])
   useEffect(() => { saveJobs(jobs) }, [jobs])
+  const refreshMe = useCallback(async () => {
+    try {
+      const r = await fetch('/api/billing/me', { headers: await authHeaders() }).then(r => r.json())
+      setMe(r.enabled && r.signedIn ? { balance: r.balance, markup: r.markup, isAdmin: r.isAdmin, payments: r.payments } : null)
+    } catch { /* offline */ }
+  }, [])
+  useEffect(() => { if (bill) refreshMe() }, [bill, userId, refreshMe])
+  useEffect(() => {
+    const q = new URLSearchParams(location.search)
+    if (q.get('topup') !== 'done') return
+    history.replaceState(null, '', location.pathname)
+    setSyncNote(q.get('status') === 'failed' ? 'The payment did not go through. You were not charged.' : 'Thank you. Your credit will appear in a few seconds.')
+    let n = 0; const t = setInterval(() => { refreshMe(); if (++n > 8) clearInterval(t) }, 3000)
+    return () => clearInterval(t)
+  }, [refreshMe])
+  const billRef = useRef(bill); billRef.current = bill
 
   // Save every finished generation to the signed-in user's library.
   const saving = useRef(new Set<string>())
@@ -96,9 +121,9 @@ export default function App() {
           continue
         }
         const key = keyRef.current.runware
-        if (!key) continue
+        if (!key && !billRef.current) continue
         try {
-          const r = await api<{ status: string; outputs: Job['outputs']; error?: string }>(`/api/task/${j.taskUUID}`, { 'x-runware-key': key })
+          const r = await api<{ status: string; outputs: Job['outputs']; error?: string }>(`/api/task/${j.taskUUID}`, billRef.current ? {} : { 'x-runware-key': key })
           if (r.status === 'success') update(j.id, { status: 'success', outputs: r.outputs })
           else if (r.status === 'error') update(j.id, { status: 'error', error: r.error })
         } catch { /* transient */ }
@@ -109,14 +134,19 @@ export default function App() {
 
   const submit = async (job: Job, model: Model, body: Record<string, unknown>) => {
     const k = keyRef.current
-    if (model.provider === 'runware' && !k.runware) { setShowKey(true); return }
-    if (model.provider === 'cloudflare' && (!k.cfToken || !k.cfAccount)) { setShowKey(true); return }
-    if (model.provider === 'google' && !k.google) { setShowKey(true); return }
+    if (bill) {
+      if (model.provider !== 'pollinations' && !user) { setAskSignIn(true); return }
+    } else {
+      if (model.provider === 'runware' && !k.runware) { setShowKey(true); return }
+      if (model.provider === 'cloudflare' && (!k.cfToken || !k.cfAccount)) { setShowKey(true); return }
+      if (model.provider === 'google' && !k.google) { setShowKey(true); return }
+    }
     setJobs(js => [job, ...js])
     try {
       if (model.provider === 'runware') {
-        const r = await api<{ taskUUID: string; outputs: Job['outputs'] }>('/api/generate', { 'x-runware-key': k.runware }, { method: 'POST', body: JSON.stringify(body) })
+        const r = await api<{ taskUUID: string; outputs: Job['outputs'] }>('/api/generate', bill ? {} : { 'x-runware-key': k.runware }, { method: 'POST', body: JSON.stringify(body) })
         update(job.id, { taskUUID: r.taskUUID, status: r.outputs.length ? 'success' : 'processing', outputs: r.outputs })
+        if (bill) refreshMe()
       } else if (model.provider === 'google') {
         const gk = { 'x-goog-key': k.google }
         if (model.kind === 'video') {
@@ -135,12 +165,16 @@ export default function App() {
       } else {
         update(job.id, { status: 'processing' })
         const path = model.provider === 'cloudflare' ? '/api/free/cloudflare' : '/api/free/local'
-        const headers: Record<string, string> = model.provider === 'cloudflare' ? { 'x-cf-token': k.cfToken } : {}
+        const headers: Record<string, string> = model.provider === 'cloudflare' && !freeCloud ? { 'x-cf-token': k.cfToken } : {}
         const r = await api<{ image: string }>(path, headers, { method: 'POST', body: JSON.stringify({ ...body, accountId: k.cfAccount, cfModel: model.cfModel, aspect: job.aspect }) })
         const ref = await putMedia(job.id, r.image)
         update(job.id, { status: 'success', outputs: [{ url: ref, cost: 0 }] })
       }
-    } catch (e) { update(job.id, { status: 'error', error: (e as Error).message }) }
+    } catch (e) {
+      const code = (e as ApiError).code
+      if (code === 'credit' || code === 'signin') { setJobs(js => js.filter(x => x.id !== job.id)); if (code === 'credit') setCredits(true); else setAskSignIn(true); return }
+      update(job.id, { status: 'error', error: (e as Error).message })
+    }
   }
 
   const remove = (j: Job) => { j.outputs.forEach(o => deleteMedia(o.url)); if (j.saved) deleteFromLibrary(j).catch(() => {}); setJobs(js => js.filter(x => x.id !== j.id)) }
@@ -160,21 +194,23 @@ export default function App() {
       <header className="top">
         <div className="brand" onClick={() => setTab('video')}><img src="/brand/clipeazy-logo-dark.svg" alt="Clipeazy" height={28} /></div>
         <nav className="tabs">
-          {(['video', 'image', 'design', 'library'] as Tab[]).map(t => (
-            <button key={t} className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>{t === 'video' ? 'Video' : t === 'image' ? 'Image' : t === 'design' ? 'Design' : 'My files'}</button>
+          {(['video', 'image', 'design', 'library', ...(me?.isAdmin ? ['admin'] : [])] as Tab[]).map(t => (
+            <button key={t} className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>{t === 'video' ? 'Video' : t === 'image' ? 'Image' : t === 'design' ? 'Design' : t === 'admin' ? 'Admin' : 'My files'}</button>
           ))}
         </nav>
         <div className="top-right">
-          {(spent > 0 || freeCount > 0) && <span className="spent" title="Provider costs of generations on this device">Spent {spent > 0 ? fmtCost(spent) : '$0'}{freeCount ? ` · ${freeCount} free` : ''}</span>}
-          <button className={`keybtn ${anyKey ? 'ok' : ''}`} onClick={() => setShowKey(true)}><span className="dot" />{anyKey ? 'API keys' : 'Add API keys'}</button>
+          {!bill && (spent > 0 || freeCount > 0) && <span className="spent" title="Provider costs of generations on this device">Spent {spent > 0 ? fmtCost(spent) : '$0'}{freeCount ? ` · ${freeCount} free` : ''}</span>}
+          {bill ? (user && me && <button className="credits-pill" onClick={() => setCredits(true)}><span>{fmtUSD(me.balance)}</span><em>Add credit</em></button>)
+            : <button className={`keybtn ${anyKey ? 'ok' : ''}`} onClick={() => setShowKey(true)}><span className="dot" />{anyKey ? 'API keys' : 'Add API keys'}</button>}
           {cloudOn && (user ? <AccountMenu user={user} onLogout={logout} /> : <button className="gbtn" onClick={() => signInWithGoogle().catch(e => setSyncNote(e.message))}><GoogleG /> Sign in</button>)}
         </div>
       </header>
 
       {syncNote && <div className="note" onClick={() => setSyncNote('')}>{syncNote} <span><Close size={12} /></span></div>}
-      {tab === 'design' ? <main className="design-wrap"><Design keys={keys} onNeedKey={() => setShowKey(true)} onSaved={j => setJobs(js => [j, ...js])} /></main> :
+      {tab === 'admin' && me?.isAdmin ? <main className="design-wrap"><Admin /></main> :
+      tab === 'design' ? <main className="design-wrap"><Design keys={keys} platform={platformDesign} onNeedKey={() => bill ? (user ? setCredits(true) : setAskSignIn(true)) : setShowKey(true)} onSaved={j => { setJobs(js => [j, ...js]); if (bill) refreshMe() }} /></main> :
       <main className="feed-wrap">
-        {visible.length === 0 ? <Hero kind={tab === 'image' ? 'image' : 'video'} hasKey={anyKey} onKey={() => setShowKey(true)} onFree={() => setTab('image')} models={models} /> : (
+        {visible.length === 0 ? <Hero kind={tab === 'image' ? 'image' : 'video'} hasKey={bill || anyKey} onKey={() => setShowKey(true)} onFree={() => setTab('image')} models={models} /> : (
           <><div className="feed">
             {visible.map(j => <Card key={j.id} job={j} onOpen={() => setViewer(j)} onRemove={() => remove(j)}
               onAnimate={async url => {
@@ -192,13 +228,19 @@ export default function App() {
         )}
       </main>}
 
-      {(tab === 'video' || tab === 'image') && models.some(m => m.kind === tab) && <Composer kind={tab} key={`${tab}-${plan}`} plan={plan} models={models.filter(m => m.kind === tab)} keys={keys} onSubmit={submit}
+      {(tab === 'video' || tab === 'image') && models.some(m => m.kind === tab) && <Composer kind={tab} key={`${tab}-${plan}-${bill}`} plan={plan} models={models.filter(m => m.kind === tab)} keys={keys} onSubmit={submit} markup={bill ? (me?.markup ?? 20) : null}
         handoff={tab === 'video' ? handoff : null} clearHandoff={() => setHandoff(null)} />}
       {showKey && <KeyModal current={keys} signedIn={!!user} onClose={() => setShowKey(false)} onSave={(k, remember) => {
         keyStore.set(k, remember || !!user); setKeys(k); setShowKey(false)
         if (user) saveVault(k).catch(() => setSyncNote('Couldn’t save your keys to your account. They’re saved on this device.'))
       }} />}
       {viewer && <Viewer job={viewer} onClose={() => setViewer(null)} />}
+      {credits && <CreditsModal balance={me?.balance ?? 0} payments={!!me?.payments} onClose={() => setCredits(false)} />}
+      {askSignIn && <div className="overlay" onClick={() => setAskSignIn(false)}><div className="modal small-modal" onClick={e => e.stopPropagation()}>
+        <div className="modal-head"><h3>Sign in to create</h3><button className="x" onClick={() => setAskSignIn(false)} title="Close"><Close size={16} /></button></div>
+        <p className="modal-sub">Sign in with Google so your credit and your creations are saved to your account.</p>
+        <button className="cta wide" onClick={() => signInWithGoogle().catch(e => setSyncNote(e.message))}><GoogleG /> Continue with Google</button>
+      </div></div>}
       <nav className="legal-links"><a href="/privacy.html">Privacy</a><a href="/terms.html">Terms</a><a href="/brand">Brand</a></nav>
     </div>
   )
@@ -311,11 +353,11 @@ function useElapsed(since: number | null) {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
 }
 
-function Composer({ kind, plan, models, keys, onSubmit, handoff, clearHandoff }: { kind: Kind; plan: Plan; models: Model[]; keys: Keys; onSubmit: (j: Job, m: Model, b: Record<string, unknown>) => void; handoff: string | null; clearHandoff: () => void }) {
+function Composer({ kind, plan, models, keys, onSubmit, handoff, clearHandoff, markup = null }: { kind: Kind; plan: Plan; models: Model[]; keys: Keys; onSubmit: (j: Job, m: Model, b: Record<string, unknown>) => void; handoff: string | null; clearHandoff: () => void; markup?: number | null }) {
   const defaultId = () => { const saved = localStorage.getItem(`clipeeze.model.${kind}.${plan}`); if (saved && models.some(m => m.id === saved)) return saved
     const pick = (p: string) => models.find(m => m.provider === p)?.id
     if (kind === 'video') return pick('runware') || models[0].id
-    return (keys.runware && pick('runware')) || (keys.cfToken && pick('cloudflare')) || pick('pollinations') || models[0].id }
+    return ((keys.runware || markup != null) && pick('runware')) || (keys.cfToken && pick('cloudflare')) || pick('pollinations') || models[0].id }
   const [modelId, setModelId] = useState(defaultId)
   const model = models.find(m => m.id === modelId) || models[0]
   const [picker, setPicker] = useState(false)
@@ -348,7 +390,8 @@ function Composer({ kind, plan, models, keys, onSubmit, handoff, clearHandoff }:
   const settings = useMemo(() => fixSettings(mode, s), [mode, s])
   const set = (k: keyof Settings, v: string | number) => setS(fixSettings(mode, { ...settings, [k]: v } as Settings, k))
   const useDraft = !!model.draft && draft
-  const est = estimate(model, settings, { audio: model.audio ? audio : undefined, draft: useDraft, count: kind === 'image' ? count : 1 })
+  const rawEst = estimate(model, settings, { audio: model.audio ? audio : undefined, draft: useDraft, count: kind === 'image' ? count : 1 })
+  const est = rawEst && markup != null ? rawEst * (1 + markup / 100) : rawEst
 
   const upload = async (f: File | undefined, apply: (d: string) => void) => {
     if (!f) return
@@ -398,7 +441,7 @@ function Composer({ kind, plan, models, keys, onSubmit, handoff, clearHandoff }:
             {model.draft && <button className={`toggle ${draft ? 'on' : ''}`} title="Low-cost preview render" onClick={() => setDraft(d => !d)}>Draft {draft ? 'on' : 'off'}</button>}
             {kind === 'image' && model.maxCount > 1 && <Menu label={`×${count}`} options={['1', '2', '3', '4'].slice(0, model.maxCount)} value={String(count)} onPick={v => setCount(Number(v))} render={v => `×${v}`} />}
             <span className="spacer" />
-            <span className={`est ${est === 0 ? 'free' : ''}`} title="Estimate from the provider's published price list">{est === 0 ? 'Free' : est == null ? '' : `Est. ${fmtCost(est)}`}</span>
+            <span className={`est ${est === 0 ? 'free' : ''}`} title="Price for this creation">{est === 0 ? 'Free' : est == null ? '' : markup != null ? fmtCost(est) : `Est. ${fmtCost(est)}`}</span>
             <button className="generate" onClick={go}>Create</button>
           </div>
           {err && <p className="err-line">{err}</p>}
@@ -613,5 +656,28 @@ function Viewer({ job, onClose }: { job: Job; onClose: () => void }) {
         </div>
       </div>
     </div>
+  )
+}
+
+function CreditsModal({ balance, payments, onClose }: { balance: number; payments: boolean; onClose: () => void }) {
+  const [amount, setAmount] = useState(10)
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  const pay = async () => {
+    setErr(''); setBusy(true)
+    try { const r = await api<{ url: string }>('/api/billing/checkout', {}, { method: 'POST', body: JSON.stringify({ amount }) }); location.href = r.url }
+    catch (e) { setErr((e as Error).message); setBusy(false) }
+  }
+  return (
+    <div className="overlay" onClick={onClose}><div className="modal small-modal" onClick={e => e.stopPropagation()}>
+      <div className="modal-head"><h3>Add credit</h3><button className="x" onClick={onClose} title="Close"><Close size={16} /></button></div>
+      <div className="balance-box"><span>Your balance</span><b>{fmtUSD(balance)}</b></div>
+      <p className="modal-sub">Pick an amount. Credit is used for videos, images and designs. Free models stay free.</p>
+      <div className="amounts">{[5, 10, 25, 50, 100].map(a => <button key={a} className={amount === a ? 'on' : ''} onClick={() => setAmount(a)}>${a}</button>)}</div>
+      <label className="custom-amt">Other amount <span>$</span><input type="number" min={5} max={1000} value={amount} onChange={e => setAmount(Math.max(0, Math.round(Number(e.target.value) || 0)))} /></label>
+      {err && <p className="err-line">{err}</p>}
+      <button className="cta wide" disabled={busy || !payments || amount < 5} onClick={pay}>{!payments ? 'Payments coming soon' : busy ? 'Opening secure checkout…' : `Pay $${amount} by card`}</button>
+      <p className="fine">Secure payment by Dodo Payments. A small payment fee is taken from the amount.</p>
+    </div></div>
   )
 }

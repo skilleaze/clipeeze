@@ -28,6 +28,11 @@ export async function signInWithGoogle() {
 }
 export async function signOut() { await sb?.auth.signOut() }
 
+export async function accessToken(): Promise<string | null> {
+  if (!sb) return null
+  const { data } = await sb.auth.getSession()
+  return data.session?.access_token ?? null
+}
 async function token() {
   const { data } = await sb!.auth.getSession()
   if (!data.session) throw new Error('Please sign in again.')
