@@ -68,7 +68,7 @@ export async function loadLibrary(): Promise<Job[]> {
   }))
 }
 
-const extFor = (type: string) => type.includes('mp4') ? 'mp4' : type.includes('webm') ? 'webm' : type.includes('quicktime') ? 'mov' : type.includes('png') ? 'png' : type.includes('webp') ? 'webp' : 'jpg'
+const extFor = (type: string) => type.includes('mpeg') || type.includes('mp3') ? 'mp3' : type.includes('mp4') ? 'mp4' : type.includes('webm') ? 'webm' : type.includes('quicktime') ? 'mov' : type.includes('png') ? 'png' : type.includes('webp') ? 'webp' : 'jpg'
 async function blobFor(url: string): Promise<Blob> {
   if (url.startsWith('idb:')) { const b = await getMedia(url); if (!b) throw new Error('missing local media'); return b }
   const r = await authed(`/api/account/media?url=${encodeURIComponent(url)}`)

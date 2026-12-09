@@ -11,6 +11,7 @@ import { googleRoutes } from "./google.mjs";
 import { accountRoutes, publicConfig } from "./accounts.mjs";
 import { designRoutes } from "./design.mjs";
 import { editorRoutes } from "./editor.mjs";
+import { audioRoutes } from "./audio.mjs";
 import { renderAvailable } from "./render.mjs";
 import { avatarRoutes } from "./avatar.mjs";
 import { billingOn, billingRoutes, platform, charge, settle, refund, pending, estimateUSD, userOf } from "./billing.mjs";
@@ -270,6 +271,7 @@ app.use("/api/google", googleRoutes(limit));
 app.use("/api/account", accountRoutes(limit));
 app.use("/api/design", designRoutes(limit));
 app.use("/api/edit", editorRoutes(limit));
+app.use("/api/audio", audioRoutes(limit));
 
 app.use("/api", (_req, res) => res.status(404).json({ error: "Not found" }));
 

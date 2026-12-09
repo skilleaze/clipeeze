@@ -6,6 +6,7 @@ import type { User } from '@supabase/supabase-js'
 import Design from './Design'
 import Admin from './Admin'
 import Avatar from './Avatar'
+import Audio from './Audio'
 import { Chevron, Close, Download, Lock, Play, Plus } from './icons'
 
 type Tab = Kind | 'avatar' | 'design' | 'library' | 'admin'
@@ -202,8 +203,8 @@ export default function App() {
       <header className="top">
         <div className="brand" onClick={() => setTab('video')}><img src="/brand/clipeazy-logo-dark.svg" alt="Clipeazy" height={28} /></div>
         <nav className="tabs">
-          {(['video', 'image', 'avatar', 'design', 'library', ...(me?.isAdmin ? ['admin'] : [])] as Tab[]).map(t => (
-            <button key={t} className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>{t === 'video' ? 'Video' : t === 'image' ? 'Image' : t === 'avatar' ? 'Avatar' : t === 'design' ? 'Design' : t === 'admin' ? 'Admin' : 'My files'}</button>
+          {(['video', 'image', 'avatar', 'audio', 'design', 'library', ...(me?.isAdmin ? ['admin'] : [])] as Tab[]).map(t => (
+            <button key={t} className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>{t === 'video' ? 'Video' : t === 'image' ? 'Image' : t === 'avatar' ? 'Avatar' : t === 'audio' ? 'Audio' : t === 'design' ? 'Design' : t === 'admin' ? 'Admin' : 'My files'}</button>
           ))}
         </nav>
         <div className="top-right">
@@ -220,6 +221,10 @@ export default function App() {
       tab === 'avatar' ? <main className="design-wrap">
         <Avatar onCreated={j => { setJobs(js => [j, ...js]); if (bill) refreshMe() }} onBilling={code => { if (code === 'credit') setCredits(true); else if (code === 'signin') setAskSignIn(true); else if (code === 'topping_up') setTimeout(refreshMe, 6000) }} />
         {visible.length > 0 && <div className="feed av-feed">{visible.map(j => <Card key={j.id} job={j} onOpen={() => setViewer(j)} onRemove={() => remove(j)} onAnimate={() => {}} />)}</div>}
+      </main> :
+      tab === 'audio' ? <main className="design-wrap">
+        <Audio onCreated={j => { setJobs(js => [j, ...js]); if (bill) refreshMe() }} onBilling={code => { if (code === 'credit') setCredits(true); else if (code === 'signin') setAskSignIn(true); else if (code === 'topping_up') setTimeout(refreshMe, 6000) }} />
+        {visible.length > 0 && <div className="feed av-feed audio-feed">{visible.map(j => <Card key={j.id} job={j} onOpen={() => setViewer(j)} onRemove={() => remove(j)} onAnimate={() => {}} />)}</div>}
       </main> :
       tab === 'design' ? <main className="design-wrap"><Design keys={keys} platform={platformDesign} onNeedKey={() => bill ? (user ? setCredits(true) : setAskSignIn(true)) : setShowKey(true)} onSaved={j => { setJobs(js => [j, ...js]); if (bill) refreshMe() }} /></main> :
       <main className="feed-wrap">
@@ -332,9 +337,9 @@ function Card({ job, onOpen, onRemove, onAnimate }: { job: Job; onOpen: () => vo
   const elapsed = useElapsed(job.status === 'processing' || job.status === 'submitting' ? job.createdAt : null)
   return (
     <article className={`card ${job.status}`}>
-      <div className="media" style={{ aspectRatio: `${w} / ${h}` }} onClick={() => out && onOpen()}>
+      <div className="media" style={{ aspectRatio: job.kind === 'audio' ? '16 / 9' : `${w} / ${h}` }} onClick={() => out && onOpen()}>
         {job.status === 'success' && src ? (
-          job.kind === 'video' ? <video src={src} muted loop playsInline autoPlay preload="metadata" /> : <img src={src} alt={job.prompt} loading="lazy" />
+          job.kind === 'video' ? <video src={src} muted loop playsInline autoPlay preload="metadata" /> : job.kind === 'audio' ? <div className="audio-tile" onClick={e => e.stopPropagation()}><b>{job.modelName}</b><span>{job.prompt.slice(0, 90)}</span><audio src={src} controls preload="metadata" /></div> : <img src={src} alt={job.prompt} loading="lazy" />
         ) : job.status === 'error' ? (
           <div className="state err"><b>Failed</b><span>{job.error}</span></div>
         ) : (
@@ -656,7 +661,7 @@ function Viewer({ job, onClose }: { job: Job; onClose: () => void }) {
   return (
     <div className="overlay viewer" onClick={onClose}>
       <div className="viewer-body" onClick={e => e.stopPropagation()}>
-        {src && (job.kind === 'video' ? <video src={src} controls autoPlay loop playsInline /> : <img src={src} alt={job.prompt} />)}
+        {src && (job.kind === 'video' ? <video src={src} controls autoPlay loop playsInline /> : job.kind === 'audio' ? <div className="audio-tile big"><b>{job.modelName}</b><audio src={src} controls autoPlay /></div> : <img src={src} alt={job.prompt} />)}
         <div className="viewer-meta">
           <p>{job.prompt}</p>
           <div className="row">

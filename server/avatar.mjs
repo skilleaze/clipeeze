@@ -8,6 +8,7 @@ import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { billingOn, platform, charge, refund, pending, userOf } from "./billing.mjs";
+import { publicVoices as voices, myVoices, canUseVoice, speak } from "./audio.mjs";
 
 const run = promisify(execFile);
 const ELEVEN = process.env.ELEVENLABS_API_KEY || "";
@@ -35,37 +36,6 @@ setInterval(async () => {
   for (const [id, a] of audios) if (a.at < cut) { audios.delete(id); fsp.unlink(a.file).catch(() => {}); }
   for (const [id, v] of videos) if (v.at < cut) { videos.delete(id); fsp.unlink(v.file).catch(() => {}); }
 }, 600_000).unref();
-
-let voiceCache = { at: 0, list: [] };
-async function voices() {
-  if (!ELEVEN) return [];
-  if (Date.now() - voiceCache.at < 3600_000 && voiceCache.list.length) return voiceCache.list;
-  const r = await fetch("https://api.elevenlabs.io/v2/voices?page_size=100", { headers: { "xi-api-key": ELEVEN } });
-  if (!r.ok) throw new Error(`voices ${r.status}`);
-  const b = await r.json();
-  const list = (b.voices || []).map(v => ({
-    id: v.voice_id, name: v.name, preview: v.preview_url || null,
-    gender: v.labels?.gender || "", accent: v.labels?.accent || "", age: v.labels?.age || "",
-    about: v.labels?.description || v.labels?.descriptive || v.labels?.use_case || "",
-    mine: v.category === "cloned" || v.category === "generated" || v.category === "professional",
-  }));
-  voiceCache = { at: Date.now(), list };
-  return list;
-}
-
-async function speak(voiceId, text) {
-  const r = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voiceId)}?output_format=mp3_44100_128`, {
-    method: "POST", headers: { "xi-api-key": ELEVEN, "Content-Type": "application/json", Accept: "audio/mpeg" },
-    body: JSON.stringify({ text, model_id: "eleven_multilingual_v2" }),
-  });
-  if (!r.ok) {
-    const t = await r.text().catch(() => "");
-    if (r.status === 401) throw Object.assign(new Error("The voice service is unavailable right now."), { status: 503 });
-    if (/quota|credits/i.test(t)) throw Object.assign(new Error("The voice service is temporarily unavailable."), { status: 503 });
-    throw Object.assign(new Error("Couldn't create the voice. Try a shorter script."), { status: 502 });
-  }
-  return Buffer.from(await r.arrayBuffer());
-}
 
 async function probeVideo(file) {
   const { stdout } = await run("ffprobe", ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height:format=duration", "-of", "json", file], { timeout: 20_000 });
@@ -100,9 +70,12 @@ export function avatarRoutes({ limit, runware, friendlyError }) {
   const r = express.Router();
   const ready = () => billingOn && !!platform.runware;
 
-  r.get("/info", async (_req, res) => {
+  r.get("/info", async (req, res) => {
     let list = [];
     try { list = await voices(); } catch (e) { console.error(e.message); }
+    const user = await userOf(req).catch(() => null);
+    const mine = (await myVoices(user?.id)).map(v => ({ id: v.id, name: v.name, preview: null, gender: "", accent: "", age: "", about: "Your voice", mine: true }));
+    list = [...mine, ...list];
     res.json({ available: ready(), voices: list, tts: !!ELEVEN && list.length > 0, maxSeconds: MAX_SECONDS,
       models: Object.entries(AVATAR_MODELS).map(([k, m]) => ({ key: k, name: m.name, perSecond: m.perSecond })) });
   });
@@ -141,7 +114,7 @@ export function avatarRoutes({ limit, runware, friendlyError }) {
     if (!ELEVEN) return res.status(503).json({ error: "Voices aren't available yet." });
     const text = String(req.body?.text || "").trim().slice(0, 200);
     const voice = String(req.body?.voice || "");
-    if (!text || !/^[A-Za-z0-9]{10,40}$/.test(voice)) return res.status(400).json({ error: "Type a few words first." });
+    if (!text || !(await canUseVoice((await userOf(req).catch(() => null))?.id, voice))) return res.status(400).json({ error: "Type a few words first." });
     try { res.type("audio/mpeg").send(await speak(voice, text)); }
     catch (e) { res.status(e.status || 502).json({ error: e.message }); }
   });
@@ -175,6 +148,7 @@ export function avatarRoutes({ limit, runware, friendlyError }) {
       } else {
         const user = await userOf(req);
         if (!user) return res.status(401).json({ error: "Please sign in with Google to create.", code: "signin" });
+        if (!(await canUseVoice(user.id, voice))) return res.status(400).json({ error: "Choose a voice." });
         const mp3 = await speak(voice, script);
         ttsUSD = script.length * TTS_USD_PER_CHAR;
         type = "audio/mpeg"; file = path.join(DIR, `${id}.mp3`);

@@ -1,7 +1,7 @@
 import catalogJson from './data/catalog.json'
 
-export type Kind = 'video' | 'image'
-export type Provider = 'runware' | 'pollinations' | 'cloudflare' | 'local' | 'google' | 'claude'
+export type Kind = 'video' | 'image' | 'audio'
+export type Provider = 'runware' | 'pollinations' | 'cloudflare' | 'local' | 'google' | 'claude' | 'elevenlabs'
 export type ModeKey = 'text' | 'start' | 'startEnd' | 'ref'
 export interface ModeOptions { aspects: string[]; tiers: string[]; durations: number[]; combos: string[] }
 export interface Rate { amount: number; label: string }

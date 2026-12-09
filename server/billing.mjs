@@ -28,7 +28,7 @@ export const MICRO = 1_000_000;
 const here = path.dirname(fileURLToPath(import.meta.url));
 const catalog = Object.fromEntries(JSON.parse(readFileSync(path.join(here, "catalog.json"), "utf8")).map(m => [m.id, m]));
 
-async function rpc(fn, args) {
+export async function rpc(fn, args) {
   const r = await fetch(`${SB_URL}/rest/v1/rpc/${fn}`, {
     method: "POST",
     headers: { apikey: SB_KEY, Authorization: `Bearer ${SB_KEY}`, "Content-Type": "application/json" },
