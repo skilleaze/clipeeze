@@ -625,3 +625,21 @@ body { background: transparent !important; }
 .offer-note { margin-top: 10px; padding: 10px 14px; border-radius: 14px; background: rgba(255,61,139,.1); border: 1px solid rgba(255,61,139,.3); font-size: 14px; color: rgba(255,255,255,.9); }
 .offer-note b { color: #ff9cc2; }
 .admin small.warn { color: #f19a92; }
+
+.plan-card { margin-top: 6px; padding: 20px; border-radius: 20px; background: linear-gradient(150deg, rgba(255,122,69,.16), rgba(255,61,139,.14), rgba(168,85,247,.18)); border: 1px solid rgba(255,255,255,.18); }
+.plan-top { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.plan-name { font-weight: 600; font-size: 15px; }
+.plan-top b { font-family: 'Instrument Serif', serif; font-weight: 400; font-size: 40px; line-height: 1; }
+.plan-top small { font-family: Inter, sans-serif; font-size: 14px; color: rgba(255,255,255,.7); margin-left: 2px; }
+.plan-card ul { list-style: none; margin: 16px 0 0; padding: 0; display: grid; gap: 9px; }
+.plan-card li { position: relative; padding-left: 22px; font-size: 14px; color: rgba(255,255,255,.88); }
+.plan-card li::before { content: ''; position: absolute; left: 2px; top: 6px; width: 9px; height: 9px; border-radius: 50%; background: var(--grad); }
+.member-line { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 10px; font-size: 13.5px; color: rgba(255,255,255,.8); }
+.member-line b { color: #fff; }
+.custom-amount { display: flex; align-items: center; gap: 8px; margin-top: 10px; padding: 10px 14px; border-radius: 14px; border: 1px solid var(--glass-line); background: rgba(255,255,255,.06); }
+.custom-amount input { flex: 1; min-width: 0; background: none; border: 0; outline: none; color: #fff; font: inherit; font-size: 18px; }
+.custom-amount em { font-style: normal; font-size: 13px; color: rgba(255,255,255,.7); }
+.auto-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--glass-line); font-size: 13px; color: rgba(255,255,255,.75); }
+.auto-row span { flex: 1 1 200px; }
+button.link { background: none; border: 0; padding: 0; color: #ff9cc2; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+button.link:disabled { opacity: .5; cursor: default; }

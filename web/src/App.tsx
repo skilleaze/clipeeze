@@ -9,7 +9,8 @@ import Avatar from './Avatar'
 import { Chevron, Close, Download, Lock, Play, Plus } from './icons'
 
 type Tab = Kind | 'avatar' | 'design' | 'library' | 'admin'
-type Me = { balance: number; markup: number; fee: number; isAdmin: boolean; payments: boolean; autoOn: boolean; autoAmount: number }
+type Membership = { active: boolean; until: string | null; cancelled: boolean; price: number; bonus: number; required: boolean }
+type Me = { balance: number; markup: number; fee: number; isAdmin: boolean; payments: boolean; autoOn: boolean; autoAmount: number; plan: Membership }
 setAuthGetter(accessToken)
 type Plan = 'all' | 'google'
 const ASPECT_ICON: Record<string, [number, number]> = { '16:9': [22, 12.4], '9:16': [12.4, 22], '1:1': [16, 16], '4:3': [20, 15], '3:4': [15, 20], '21:9': [24, 10.3], '3:2': [21, 14], '2:3': [14, 21], '4:5': [16, 20], '5:4': [20, 16] }
@@ -74,7 +75,7 @@ export default function App() {
   const refreshMe = useCallback(async () => {
     try {
       const r = await fetch('/api/billing/me', { headers: await authHeaders() }).then(r => r.json())
-      setMe(r.enabled && r.signedIn ? { balance: r.balance, markup: r.markup, fee: r.fee || 0, isAdmin: r.isAdmin, payments: r.payments, autoOn: !!r.autoOn, autoAmount: r.autoAmount || 10 } : null)
+      setMe(r.enabled && r.signedIn ? { balance: r.balance, markup: r.markup, fee: r.fee || 0, isAdmin: r.isAdmin, payments: r.payments, autoOn: !!r.autoOn, autoAmount: r.autoAmount || 10, plan: r.plan || { active: false, until: null, cancelled: false, price: 20, bonus: 0, required: true } } : null)
     } catch { /* offline */ }
   }, [])
   useEffect(() => { if (bill) refreshMe() }, [bill, userId, refreshMe])
@@ -247,7 +248,7 @@ export default function App() {
         if (user) saveVault(k).catch(() => setSyncNote('Couldn’t save your keys to your account. They’re saved on this device.'))
       }} />}
       {viewer && <Viewer job={viewer} onClose={() => setViewer(null)} />}
-      {credits && <CreditsModal offer={offer?.pct ?? 0} balance={toCredits(me?.balance ?? 0)} payments={!!me?.payments} autoOn={!!me?.autoOn} autoAmount={me?.autoAmount ?? 10} onChanged={refreshMe} onClose={() => setCredits(false)} />}
+      {credits && <CreditsModal offer={offer?.pct ?? 0} balance={toCredits(me?.balance ?? 0)} payments={!!me?.payments} autoOn={!!me?.autoOn} autoAmount={me?.autoAmount ?? 10} plan={me?.plan ?? null} onChanged={refreshMe} onClose={() => setCredits(false)} />}
       {askSignIn && <div className="overlay" onClick={() => setAskSignIn(false)}><div className="modal small-modal" onClick={e => e.stopPropagation()}>
         <div className="modal-head"><h3>Sign in to create</h3><button className="x" onClick={() => setAskSignIn(false)} title="Close"><Close size={16} /></button></div>
         <p className="modal-sub">Sign in with Google so your credit and your creations are saved to your account.</p>
@@ -672,14 +673,18 @@ function Viewer({ job, onClose }: { job: Job; onClose: () => void }) {
   )
 }
 
-const PACKS = [5, 10, 25, 50, 100]
+const PACKS = [10, 50, 100]
 const AUTO = [10, 25, 50, 100]
-function CreditsModal({ offer, balance, payments, autoOn, autoAmount, onChanged, onClose }: { offer: number; balance: number; payments: boolean; autoOn: boolean; autoAmount: number; onChanged: () => void; onClose: () => void }) {
-  const [mode, setMode] = useState<'auto' | 'once'>(autoOn ? 'once' : 'auto')
-  const [amount, setAmount] = useState(10)
+function CreditsModal({ offer, balance, payments, autoOn, autoAmount, plan, onChanged, onClose }: { offer: number; balance: number; payments: boolean; autoOn: boolean; autoAmount: number; plan: Membership | null; onChanged: () => void; onClose: () => void }) {
+  const [amount, setAmount] = useState<number | 'custom'>(10)
+  const [custom, setCustom] = useState('')
   const [auto, setAuto] = useState(autoAmount)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
+  const member = !plan || !plan.required || plan.active
+  const price = plan?.price ?? 20
+  const monthly = Math.floor(price * CREDITS_PER_USD * (1 + (plan?.bonus ?? 0) / 100))
+  const dollars = amount === 'custom' ? Math.floor(Number(custom)) : amount
   const go = async (path: string, body: unknown, redirect = true) => {
     setErr(''); setBusy(true)
     try {
@@ -688,39 +693,52 @@ function CreditsModal({ offer, balance, payments, autoOn, autoAmount, onChanged,
       onChanged(); setBusy(false)
     } catch (e) { setErr((e as Error).message); setBusy(false) }
   }
+  const renew = plan?.until ? new Date(plan.until).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) : ''
   return (
     <div className="overlay" onClick={onClose}><div className="modal small-modal" onClick={e => e.stopPropagation()}>
-      <div className="modal-head"><h3>Credits</h3><button className="x" onClick={onClose} title="Close"><Close size={16} /></button></div>
-      <div className="balance-box"><span>You have</span><b>{fmtCredits(balance)} <small>credits</small></b></div>
-      {offer > 0 && <div className="offer-note"><b>{offer}% off</b> is applied to everything you create right now.</div>}
-      {autoOn ? (
-        <div className="auto-on">
-          <b>Pay as you go is on</b>
-          <p>When your credits run low, we add ${autoAmount} from your saved card automatically.</p>
-          <div className="seg">{AUTO.map(a => <button key={a} className={auto === a ? 'on' : ''} onClick={() => { setAuto(a); go('/api/billing/autopay/amount', { amount: a }, false) }}>${a}</button>)}</div>
-          <button className="ghost small" disabled={busy} onClick={() => go('/api/billing/autopay/off', {}, false)}>Turn off</button>
+      <div className="modal-head"><h3>{member ? 'Credits' : 'Become a member'}</h3><button className="x" onClick={onClose} title="Close"><Close size={16} /></button></div>
+      {!member ? <>
+        <div className="plan-card">
+          <div className="plan-top"><span className="plan-name">Clipeazy Member</span><b>${price}<small>/month</small></b></div>
+          <ul>
+            <li><b>{fmtCredits(monthly)} credits</b> every month{plan?.bonus ? ` (${plan.bonus}% bonus included)` : ''}</li>
+            <li>Videos, images, avatars and designs with the best AI models</li>
+            <li>Add more credits whenever you need them</li>
+            <li>Unused credits stay in your account</li>
+            <li>Cancel any time</li>
+          </ul>
         </div>
-      ) : (
-        <div className="seg big">
-          <button className={mode === 'auto' ? 'on' : ''} onClick={() => setMode('auto')}>Pay as you go</button>
-          <button className={mode === 'once' ? 'on' : ''} onClick={() => setMode('once')}>One-time</button>
-        </div>
-      )}
-      {!autoOn && mode === 'auto' && <>
-        <p className="modal-sub">Pay once now and never run out. When your credits run low, we top you up with the same amount from your saved card. Turn it off any time.</p>
-        <div className="packs four">{AUTO.map(a => (
-          <button key={a} className={auto === a ? 'on' : ''} onClick={() => setAuto(a)}><b>${a}</b><span>each top-up</span></button>))}
-        </div>
+        {offer > 0 && <div className="offer-note"><b>{offer}% off</b> everything you create right now.</div>}
+        {balance > 0 && <p className="modal-sub">You still have {fmtCredits(balance)} credits to use.</p>}
         {err && <p className="err-line">{err}</p>}
-        <button className="cta wide" disabled={busy || !payments} onClick={() => go('/api/billing/autopay', { amount: auto })}>{!payments ? 'Payments coming soon' : busy ? 'Opening secure checkout…' : `Start with $${auto}`}</button>
-      </>}
-      {(autoOn || mode === 'once') && <>
-        <p className="modal-sub">{autoOn ? 'Or add extra credits now:' : 'Buy credits once. No card is saved.'}</p>
-        <div className="packs">{PACKS.map(a => (
-          <button key={a} className={amount === a ? 'on' : ''} onClick={() => setAmount(a)}><b>${a}</b><span>{fmtCredits(a * CREDITS_PER_USD)} credits</span></button>))}
+        <button className="cta wide" disabled={busy || !payments} onClick={() => go('/api/billing/plan', {})}>{!payments ? 'Payments coming soon' : busy ? 'Opening secure checkout…' : `Join for $${price}/month`}</button>
+      </> : <>
+        <div className="balance-box"><span>You have</span><b>{fmtCredits(balance)} <small>credits</small></b></div>
+        {plan?.active && <div className="member-line">
+          <span><b>Member</b> · {plan.cancelled ? `ends ${renew}` : `${fmtCredits(monthly)} credits again on ${renew}`}</span>
+          {plan.cancelled
+            ? <button className="link" disabled={busy} onClick={() => go('/api/billing/plan/resume', {}, false)}>Keep membership</button>
+            : <button className="link" disabled={busy} onClick={() => { if (confirm('Cancel your membership? You keep it until ' + renew + ' and your credits stay.')) go('/api/billing/plan/cancel', {}, false) }}>Cancel</button>}
+        </div>}
+        {offer > 0 && <div className="offer-note"><b>{offer}% off</b> is applied to everything you create right now.</div>}
+        <p className="modal-sub">Add more credits</p>
+        <div className="packs four">
+          {PACKS.map(a => <button key={a} className={amount === a ? 'on' : ''} onClick={() => setAmount(a)}><b>${a}</b><span>{fmtCredits(a * CREDITS_PER_USD)}</span></button>)}
+          <button className={amount === 'custom' ? 'on' : ''} onClick={() => setAmount('custom')}><b>Other</b><span>any amount</span></button>
         </div>
+        {amount === 'custom' && <div className="custom-amount"><span>$</span><input autoFocus inputMode="numeric" placeholder="5 to 1000" value={custom} onChange={e => setCustom(e.target.value.replace(/[^0-9]/g, '').slice(0, 4))} />{dollars >= 5 && <em>{fmtCredits(dollars * CREDITS_PER_USD)} credits</em>}</div>}
         {err && <p className="err-line">{err}</p>}
-        <button className="cta wide" disabled={busy || !payments || amount < 5} onClick={() => go('/api/billing/checkout', { amount })}>{!payments ? 'Payments coming soon' : busy ? 'Opening secure checkout…' : `Pay $${amount}`}</button>
+        <button className="cta wide" disabled={busy || !payments || !(dollars >= 5 && dollars <= 1000)} onClick={() => go('/api/billing/checkout', { amount: dollars })}>{!payments ? 'Payments coming soon' : busy ? 'Opening secure checkout…' : dollars >= 5 ? `Pay $${dollars}` : 'Choose an amount'}</button>
+        <div className="auto-row">
+          {autoOn ? <>
+            <span>Auto top-up is on: we add ${autoAmount} when credits run low.</span>
+            <div className="seg">{AUTO.map(a => <button key={a} className={auto === a ? 'on' : ''} onClick={() => { setAuto(a); go('/api/billing/autopay/amount', { amount: a }, false) }}>${a}</button>)}</div>
+            <button className="link" disabled={busy} onClick={() => go('/api/billing/autopay/off', {}, false)}>Turn off</button>
+          </> : <>
+            <span>Never run out: add credits automatically when they run low.</span>
+            <button className="link" disabled={busy || !payments || !(dollars >= 10)} onClick={() => go('/api/billing/autopay', { amount: AUTO.includes(dollars) ? dollars : 10 })}>Turn on with ${AUTO.includes(dollars) ? dollars : 10}</button>
+          </>}
+        </div>
       </>}
       <p className="fine">Secure card payment by Dodo Payments.</p>
     </div></div>

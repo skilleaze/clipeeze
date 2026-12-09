@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api, fmtCredits, fmtUSD, toCredits } from './lib'
 
-type Settings = { default_markup: number; fee_pct: number; fee_fixed_cents: number; dodo_product_id: string | null; offer_pct: number; offer_label: string | null; offer_ends: string | null }
-type U = { user_id: string; email: string; markup: number | null; balance: number; created_at: string; spent: number; cost: number; topped_up: number }
+type Settings = { default_markup: number; fee_pct: number; fee_fixed_cents: number; dodo_product_id: string | null; offer_pct: number; offer_label: string | null; offer_ends: string | null; plan_price_cents: number; plan_bonus_pct: number; plan_required: boolean }
+type U = { member?: boolean; user_id: string; email: string; markup: number | null; balance: number; created_at: string; spent: number; cost: number; topped_up: number }
 type L = { id: number; email: string; kind: string; amount: number; cost: number | null; markup: number | null; note: string | null; created_at: string }
-type Overview = { settings: Settings; users: U[]; recent: L[] }
+type Overview = { settings: Settings; users: U[]; recent: L[]; members?: number }
 
 const STEPS = Array.from({ length: 21 }, (_, i) => i * 5)
 
@@ -14,6 +14,7 @@ export default function Admin() {
   const [msg, setMsg] = useState('')
   const [q, setQ] = useState('')
   const [offer, setOffer] = useState({ pct: 0, label: '', ends: '' })
+  const [plan, setPlan] = useState({ price: 20, bonus: 0, required: true })
   const [form, setForm] = useState({ defaultMarkup: 20, feePct: 8, feeFixedCents: 0 })
 
   const load = useCallback(async () => {
@@ -21,6 +22,7 @@ export default function Admin() {
       const d = await api<Overview>('/api/billing/admin', {})
       setData(d)
       setForm({ defaultMarkup: d.settings.default_markup, feePct: Number(d.settings.fee_pct), feeFixedCents: d.settings.fee_fixed_cents })
+      setPlan({ price: (d.settings.plan_price_cents || 2000) / 100, bonus: d.settings.plan_bonus_pct || 0, required: d.settings.plan_required !== false })
       setOffer({ pct: d.settings.offer_pct || 0, label: d.settings.offer_label || '', ends: d.settings.offer_ends ? d.settings.offer_ends.slice(0, 10) : '' })
     } catch (e) { setErr((e as Error).message) }
   }, [])
@@ -69,6 +71,30 @@ export default function Admin() {
           </label>
         </div>
         <button className="cta" onClick={() => post('/api/billing/admin/settings', form, 'Pricing saved')}>Save pricing</button>
+      </div>
+
+      <div className="glass admin-card">
+        <h3>Membership</h3>
+        <p className="muted">New users pay this every month and get it back as credits. Members can then add any amount. {data.members ?? 0} active members.</p>
+        <div className="form-grid">
+          <label>Monthly price (USD)
+            <input type="number" min={1} max={1000} value={plan.price} onChange={e => setPlan({ ...plan, price: Number(e.target.value) })} />
+          </label>
+          <label>Bonus credits on membership
+            <select value={plan.bonus} onChange={e => setPlan({ ...plan, bonus: Number(e.target.value) })}>
+              {[0, 5, 10, 15, 20, 25, 30, 40, 50].map(p => <option key={p} value={p}>{p === 0 ? 'No bonus' : `+${p}%`}</option>)}
+            </select>
+            <small className={(1 + form.defaultMarkup / 100) * (1 + form.feePct / 100) / (1 + plan.bonus / 100) < 1 ? 'warn' : ''}>
+              {Math.floor(plan.price * 1000 * (1 + plan.bonus / 100)).toLocaleString('en-US')} credits a month · {(1 + form.defaultMarkup / 100) * (1 + form.feePct / 100) / (1 + plan.bonus / 100) < 1 ? `below cost by ${Math.round((1 - (1 + form.defaultMarkup / 100) * (1 + form.feePct / 100) / (1 + plan.bonus / 100)) * 100)}%` : `about ${Math.round(((1 + form.defaultMarkup / 100) * (1 + form.feePct / 100) / (1 + plan.bonus / 100) - 1) * 100)}% over cost`}
+            </small>
+          </label>
+          <label>Membership needed to buy credits
+            <select value={plan.required ? 'yes' : 'no'} onChange={e => setPlan({ ...plan, required: e.target.value === 'yes' })}>
+              <option value="yes">Yes</option><option value="no">No, anyone can buy</option>
+            </select>
+          </label>
+        </div>
+        <button className="cta" onClick={() => post('/api/billing/admin/plan', plan, 'Membership saved')}>Save membership</button>
       </div>
 
       <div className="glass admin-card">
