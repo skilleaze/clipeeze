@@ -562,3 +562,5 @@ body { background: transparent !important; }
 .packs button.on { background: var(--grad); border-color: transparent; }
 .packs button.on span { color: rgba(255,255,255,.85); } .packs button.on em { background: rgba(0,0,0,.2); }
 @media (max-width: 560px) { .packs { grid-template-columns: repeat(3, 1fr); } }
+.mfeat .price.use { display: inline-flex; gap: 6px; align-items: baseline; font-weight: 600; color: #fff; }
+.mfeat .price.use i { font-style: normal; font-weight: 400; font-size: 11px; color: rgba(255,255,255,.55); }

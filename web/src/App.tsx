@@ -28,7 +28,7 @@ export default function App() {
   const [me, setMe] = useState<Me | null>(null)
   const [credits, setCredits] = useState(false)
   const [askSignIn, setAskSignIn] = useState(false)
-  const models = useMemo(() => allModels(local).filter(m => !bill || (m.provider !== 'google' && m.provider !== 'local' && (m.provider !== 'cloudflare' || freeCloud))), [local, bill, freeCloud])
+  const models = useMemo(() => allModels(local).filter(m => !bill || (m.provider !== 'google' && m.provider !== 'local' && (m.provider !== 'cloudflare' || freeCloud) && (m.provider !== 'runware' || m.rates.length > 0))), [local, bill, freeCloud])
 
   const [user, setUser] = useState<User | null>(null)
   const [cloudOn, setCloudOn] = useState(false)
@@ -394,6 +394,16 @@ function Composer({ kind, plan, models, keys, onSubmit, handoff, clearHandoff, m
   const useDraft = !!model.draft && draft
   const rawEst = estimate(model, settings, { audio: model.audio ? audio : undefined, draft: useDraft, count: kind === 'image' ? count : 1 })
   const est = rawEst && markup != null ? rawEst * markup : rawEst
+  // Credits each model would use for one creation with the current choices (shape, length, quality).
+  const useCost = (m: Model): { credits: number | null; label: string } => {
+    if (m.provider !== 'runware') return { credits: 0, label: '' }
+    const md = m.modes[modeKey] || m.modes.text || Object.values(m.modes)[0]
+    if (!md) return { credits: null, label: '' }
+    const fs = fixSettings(md, s)
+    const e = estimate(m, fs, { audio: m.audio ? audio : undefined, count: kind === 'image' ? count : 1 })
+    const label = kind === 'video' ? `${fs.duration ?? 5}s${fs.tier ? ` · ${fs.tier}` : ''}` : count > 1 ? `${count} images` : 'per image'
+    return { credits: e == null ? null : Math.ceil(e * (markup ?? 1) * 1000), label }
+  }
 
   const upload = async (f: File | undefined, apply: (d: string) => void) => {
     if (!f) return
@@ -449,7 +459,7 @@ function Composer({ kind, plan, models, keys, onSubmit, handoff, clearHandoff, m
           {err && <p className="err-line">{err}</p>}
         </div>
       </div>
-      {picker && <ModelPicker models={models} current={model.id} onPick={id => { setModelId(id); setPicker(false) }} onClose={() => setPicker(false)} />}
+      {picker && <ModelPicker models={models} current={model.id} onPick={id => { setModelId(id); setPicker(false) }} onClose={() => setPicker(false)} useCost={markup != null ? useCost : undefined} />}
     </div>
   )
 }
@@ -490,7 +500,7 @@ function Slot({ label, img, disabled, onFile, onClear }: { label: string; img: s
 }
 
 type Filter = 'all' | 'free' | 'budget' | 'premium' | 'google'
-function ModelPicker({ models, current, onPick, onClose }: { models: Model[]; current: string; onPick: (id: string) => void; onClose: () => void }) {
+function ModelPicker({ models, current, onPick, onClose, useCost }: { models: Model[]; current: string; onPick: (id: string) => void; onClose: () => void; useCost?: (m: Model) => { credits: number | null; label: string } }) {
   const [q, setQ] = useState('')
   const [filter, setFilter] = useState<Filter>('all')
   const [sort, setSort] = useState<'featured' | 'price'>('featured')
@@ -501,7 +511,8 @@ function ModelPicker({ models, current, onPick, onClose }: { models: Model[]; cu
   if (filter === 'google') shown = shown.filter(m => m.provider === 'google')
   if (filter === 'budget') shown = shown.filter(m => m.provider === 'runware' && m.from != null && m.from <= budgetMax)
   if (filter === 'premium') shown = shown.filter(m => m.provider === 'runware' && (m.from == null || m.from > budgetMax))
-  if (sort === 'price') shown = [...shown].sort((a, b) => (a.provider === 'runware' ? a.from ?? 99 : -1) - (b.provider === 'runware' ? b.from ?? 99 : -1))
+  const costOf = (m: Model) => useCost ? (useCost(m).credits ?? 1e12) : (m.provider === 'runware' ? (m.from ?? 99) : -1)
+  if (sort === 'price') shown = [...shown].sort((a, b) => costOf(a) - costOf(b))
   const allFree = models.every(m => m.provider !== 'runware' && m.provider !== 'google')
   const isGoogle = models.every(m => m.provider === 'google')
   const hasFree = models.some(m => m.provider !== 'runware' && m.provider !== 'google')
@@ -514,7 +525,7 @@ function ModelPicker({ models, current, onPick, onClose }: { models: Model[]; cu
         <div className="filters">
           {filters.map(f => <button key={f} className={filter === f ? 'on' : ''} onClick={() => setFilter(f)}>{f === 'all' ? 'All' : f === 'free' ? 'Free' : f === 'budget' ? 'Budget' : f === 'google' ? 'Google AI Studio' : 'Premium'}</button>)}
           <span className="spacer" />
-          {!allFree && !isGoogle && <button className={sort === 'price' ? 'on' : ''} onClick={() => setSort(s => s === 'price' ? 'featured' : 'price')}>Lowest price first</button>}
+          {!allFree && !isGoogle && <button className={sort === 'price' ? 'on' : ''} onClick={() => setSort(s => s === 'price' ? 'featured' : 'price')}>{useCost ? 'Fewest credits first' : 'Lowest price first'}</button>}
         </div>
         <div className="grid">
           {shown.map(m => {
@@ -527,7 +538,9 @@ function ModelPicker({ models, current, onPick, onClose }: { models: Model[]; cu
                 <span className="maker">{m.maker}</span>
                 <p>{m.tagline}</p>
                 <div className="mfeat">
-                  <span className={`price ${m.provider !== 'runware' && m.provider !== 'google' ? 'free' : ''}`}>{priceTag(m)}</span>
+                  {useCost && m.provider === 'runware'
+                    ? (() => { const u = useCost(m); return <span className="price use" title="Credits for one creation with your current settings">{u.credits == null ? 'See price' : `${u.credits.toLocaleString('en-US')} credits`}<i>{u.label}</i></span> })()
+                    : <span className={`price ${m.provider !== 'runware' && m.provider !== 'google' ? 'free' : ''}`}>{priceTag(m)}</span>}
                   {tiers.length > 0 && <span>{tiers[tiers.length - 1]} max</span>}
                   {durs.length > 0 && <span>up to {Math.max(...durs)}s</span>}
                   {m.audio && <span>audio</span>}
