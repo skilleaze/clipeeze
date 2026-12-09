@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { api, fmtUSD } from './lib'
+import { api, fmtCredits, fmtUSD, toCredits } from './lib'
 
 type Settings = { default_markup: number; fee_pct: number; fee_fixed_cents: number; dodo_product_id: string | null }
 type U = { user_id: string; email: string; markup: number | null; balance: number; created_at: string; spent: number; cost: number; topped_up: number }
@@ -13,7 +13,7 @@ export default function Admin() {
   const [err, setErr] = useState('')
   const [msg, setMsg] = useState('')
   const [q, setQ] = useState('')
-  const [form, setForm] = useState({ defaultMarkup: 20, feePct: 4, feeFixedCents: 40 })
+  const [form, setForm] = useState({ defaultMarkup: 20, feePct: 8, feeFixedCents: 0 })
 
   const load = useCallback(async () => {
     try {
@@ -36,8 +36,7 @@ export default function Admin() {
   const totals = data.users.reduce((a, u) => ({ revenue: a.revenue + u.spent, cost: a.cost + u.cost, credit: a.credit + u.balance, paid: a.paid + u.topped_up }), { revenue: 0, cost: 0, credit: 0, paid: 0 })
   const users = data.users.filter(u => !q || (u.email || '').toLowerCase().includes(q.toLowerCase()))
   // Example: what a $1.00 provider cost becomes for the user
-  const example = (m: number) => fmtUSD(1_000_000 * (1 + m / 100))
-
+  
   return (
     <div className="admin">
       <div className="admin-head">
@@ -48,27 +47,23 @@ export default function Admin() {
       <div className="stat-row">
         <div className="glass stat"><span>Sales (credit used)</span><b>{fmtUSD(totals.revenue)}</b></div>
         <div className="glass stat"><span>Provider cost</span><b>{fmtUSD(totals.cost)}</b></div>
-        <div className="glass stat"><span>Your profit</span><b className="profit">{fmtUSD(totals.revenue - totals.cost)}</b></div>
-        <div className="glass stat"><span>Unused credit</span><b>{fmtUSD(totals.credit)}</b></div>
+        <div className="glass stat"><span>Profit before payment fees</span><b className="profit">{fmtUSD(totals.revenue - totals.cost)}</b></div>
+        <div className="glass stat"><span>Unused credits</span><b>{fmtCredits(toCredits(totals.credit))}</b></div>
       </div>
 
       <div className="glass admin-card">
         <h3>Pricing</h3>
-        <p className="muted">Users pay the AI provider's cost plus your markup. Payment fees are taken off each top-up first, so the markup is profit after fees.</p>
+        <p className="muted">Users buy credits ($1 = 10,000 credits). Each creation costs the AI provider's price, plus your markup, plus a payment-fee cover so the markup stays profit after Dodo's fees.</p>
         <div className="form-grid">
           <label>Default markup for new users
             <select value={form.defaultMarkup} onChange={e => setForm({ ...form, defaultMarkup: Number(e.target.value) })}>
               {STEPS.map(s => <option key={s} value={s}>{s}%</option>)}
             </select>
-            <small>A $1.00 cost is charged {example(form.defaultMarkup)}</small>
+            <small>A $1.00 provider cost becomes {fmtCredits(Math.ceil(10_000 * (1 + form.defaultMarkup / 100) * (1 + form.feePct / 100)))} credits</small>
           </label>
-          <label>Payment fee (%)
-            <input type="number" step="0.1" min={0} max={30} value={form.feePct} onChange={e => setForm({ ...form, feePct: Number(e.target.value) })} />
-            <small>Dodo's percentage fee</small>
-          </label>
-          <label>Payment fee (fixed, cents)
-            <input type="number" min={0} max={500} value={form.feeFixedCents} onChange={e => setForm({ ...form, feeFixedCents: Number(e.target.value) })} />
-            <small>A $10 top-up gives {fmtUSD(Math.max(0, (1000 * (1 - form.feePct / 100) - form.feeFixedCents) * 10_000))} credit</small>
+          <label>Payment fee cover (%)
+            <input type="number" step="0.5" min={0} max={30} value={form.feePct} onChange={e => setForm({ ...form, feePct: Number(e.target.value) })} />
+            <small>Set this to Dodo's total fee on a typical top-up (about 8% on $10)</small>
           </label>
         </div>
         <button className="cta" onClick={() => post('/api/billing/admin/settings', form, 'Pricing saved')}>Save pricing</button>
@@ -89,15 +84,15 @@ export default function Admin() {
                       {STEPS.map(s => <option key={s} value={s}>{s}%</option>)}
                     </select>
                   </td>
-                  <td>{fmtUSD(u.balance)}</td>
+                  <td>{fmtCredits(toCredits(u.balance))}<small>{fmtUSD(u.balance)}</small></td>
                   <td>{fmtUSD(u.topped_up)}</td>
                   <td>{fmtUSD(u.spent)}</td>
                   <td className="profit">{fmtUSD(u.spent - u.cost)}</td>
                   <td><button className="ghost small" onClick={() => {
-                    const v = prompt(`Add or remove credit for ${u.email} (USD). Use a minus sign to remove, e.g. -5`)
-                    const n = Number(v); if (!v || !Number.isFinite(n) || n === 0) return
-                    post('/api/billing/admin/adjust', { uid: u.user_id, usd: n, note: 'manual' }, 'Balance updated')
-                  }}>Adjust credit</button></td>
+                    const v = prompt(`Add or remove credits for ${u.email}. Use a minus sign to remove, e.g. -50000 (10,000 credits = $1)`)
+                    const n = Number(String(v).replace(/,/g, '')); if (!v || !Number.isFinite(n) || n === 0) return
+                    post('/api/billing/admin/adjust', { uid: u.user_id, usd: n / 10_000, note: 'manual' }, 'Balance updated')
+                  }}>Adjust credits</button></td>
                 </tr>
               ))}
             </tbody>
@@ -116,7 +111,7 @@ export default function Admin() {
                   <td>{new Date(l.created_at).toLocaleString()}</td>
                   <td>{l.email}</td>
                   <td><span className={`kind k-${l.kind}`}>{l.kind}</span></td>
-                  <td className={l.amount >= 0 ? 'pos' : 'neg'}>{l.amount >= 0 ? '+' : '-'}{fmtUSD(Math.abs(l.amount))}</td>
+                  <td className={l.amount >= 0 ? 'pos' : 'neg'}>{l.amount >= 0 ? '+' : '-'}{fmtCredits(toCredits(Math.abs(l.amount)))}<small>{fmtUSD(Math.abs(l.amount))}</small></td>
                   <td>{l.cost != null ? fmtUSD(l.cost) : ''}{l.markup != null ? ` (+${l.markup}%)` : ''}</td>
                   <td className="note-cell">{l.note}</td>
                 </tr>

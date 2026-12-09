@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ApiError, allModels, api, authHeaders, fmtUSD, setAuthGetter, deleteMedia, putBlob, estimate, fileToDataUri, fixSettings, fmtCost, getMedia, keyStore, loadJobs, pollinations, pollinationsWait, priceTag, putMedia, saveJobs, toDataUri } from './lib'
+import { ApiError, CREDITS_PER_USD, setCreditMultiplier, allModels, api, authHeaders, fmtCredits, setAuthGetter, toCredits, deleteMedia, putBlob, estimate, fileToDataUri, fixSettings, fmtCost, getMedia, keyStore, loadJobs, pollinations, pollinationsWait, priceTag, putMedia, saveJobs, toDataUri } from './lib'
 import type { Job, Keys, Kind, Model, ModeKey, Settings } from './lib'
 import { accessToken, currentUser, deleteFromLibrary, initCloud, loadLibrary, loadVault, onAuth, saveToLibrary, saveVault, signInWithGoogle, signOut, signedUrl } from './cloud'
 import type { User } from '@supabase/supabase-js'
@@ -8,7 +8,7 @@ import Admin from './Admin'
 import { Chevron, Close, Download, Lock, Play, Plus } from './icons'
 
 type Tab = Kind | 'design' | 'library' | 'admin'
-type Me = { balance: number; markup: number; isAdmin: boolean; payments: boolean }
+type Me = { balance: number; markup: number; fee: number; isAdmin: boolean; payments: boolean }
 setAuthGetter(accessToken)
 type Plan = 'all' | 'google'
 const ASPECT_ICON: Record<string, [number, number]> = { '16:9': [22, 12.4], '9:16': [12.4, 22], '1:1': [16, 16], '4:3': [20, 15], '3:4': [15, 20], '21:9': [24, 10.3], '3:2': [21, 14], '2:3': [14, 21], '4:5': [16, 20], '5:4': [20, 16] }
@@ -72,7 +72,7 @@ export default function App() {
   const refreshMe = useCallback(async () => {
     try {
       const r = await fetch('/api/billing/me', { headers: await authHeaders() }).then(r => r.json())
-      setMe(r.enabled && r.signedIn ? { balance: r.balance, markup: r.markup, isAdmin: r.isAdmin, payments: r.payments } : null)
+      setMe(r.enabled && r.signedIn ? { balance: r.balance, markup: r.markup, fee: r.fee || 0, isAdmin: r.isAdmin, payments: r.payments } : null)
     } catch { /* offline */ }
   }, [])
   useEffect(() => { if (bill) refreshMe() }, [bill, userId, refreshMe])
@@ -85,6 +85,8 @@ export default function App() {
     return () => clearInterval(t)
   }, [refreshMe])
   const billRef = useRef(bill); billRef.current = bill
+  const mult = bill ? (1 + (me?.markup ?? 20) / 100) * (1 + (me?.fee ?? 0) / 100) : null
+  setCreditMultiplier(mult)
 
   // Save every finished generation to the signed-in user's library.
   const saving = useRef(new Set<string>())
@@ -200,7 +202,7 @@ export default function App() {
         </nav>
         <div className="top-right">
           {!bill && (spent > 0 || freeCount > 0) && <span className="spent" title="Provider costs of generations on this device">Spent {spent > 0 ? fmtCost(spent) : '$0'}{freeCount ? ` · ${freeCount} free` : ''}</span>}
-          {bill ? (user && me && <button className="credits-pill" onClick={() => setCredits(true)}><span>{fmtUSD(me.balance)}</span><em>Add credit</em></button>)
+          {bill ? (user && me && <button className="credits-pill" onClick={() => setCredits(true)}><span>{fmtCredits(toCredits(me.balance))}</span><small>credits</small><em>Add</em></button>)
             : <button className={`keybtn ${anyKey ? 'ok' : ''}`} onClick={() => setShowKey(true)}><span className="dot" />{anyKey ? 'API keys' : 'Add API keys'}</button>}
           {cloudOn && (user ? <AccountMenu user={user} onLogout={logout} /> : <button className="gbtn" onClick={() => signInWithGoogle().catch(e => setSyncNote(e.message))}><GoogleG /> Sign in</button>)}
         </div>
@@ -228,14 +230,14 @@ export default function App() {
         )}
       </main>}
 
-      {(tab === 'video' || tab === 'image') && models.some(m => m.kind === tab) && <Composer kind={tab} key={`${tab}-${plan}-${bill}`} plan={plan} models={models.filter(m => m.kind === tab)} keys={keys} onSubmit={submit} markup={bill ? (me?.markup ?? 20) : null}
+      {(tab === 'video' || tab === 'image') && models.some(m => m.kind === tab) && <Composer kind={tab} key={`${tab}-${plan}-${bill}`} plan={plan} models={models.filter(m => m.kind === tab)} keys={keys} onSubmit={submit} markup={mult}
         handoff={tab === 'video' ? handoff : null} clearHandoff={() => setHandoff(null)} />}
       {showKey && <KeyModal current={keys} signedIn={!!user} onClose={() => setShowKey(false)} onSave={(k, remember) => {
         keyStore.set(k, remember || !!user); setKeys(k); setShowKey(false)
         if (user) saveVault(k).catch(() => setSyncNote('Couldn’t save your keys to your account. They’re saved on this device.'))
       }} />}
       {viewer && <Viewer job={viewer} onClose={() => setViewer(null)} />}
-      {credits && <CreditsModal balance={me?.balance ?? 0} payments={!!me?.payments} onClose={() => setCredits(false)} />}
+      {credits && <CreditsModal balance={toCredits(me?.balance ?? 0)} payments={!!me?.payments} onClose={() => setCredits(false)} />}
       {askSignIn && <div className="overlay" onClick={() => setAskSignIn(false)}><div className="modal small-modal" onClick={e => e.stopPropagation()}>
         <div className="modal-head"><h3>Sign in to create</h3><button className="x" onClick={() => setAskSignIn(false)} title="Close"><Close size={16} /></button></div>
         <p className="modal-sub">Sign in with Google so your credit and your creations are saved to your account.</p>
@@ -334,7 +336,7 @@ function Card({ job, onOpen, onRemove, onAnimate }: { job: Job; onOpen: () => vo
         <div className="row">
           <span className="tag">{job.modelName}</span>
           {[job.aspect, job.tier, job.duration ? `${job.duration}s` : null].filter(Boolean).map(t => <span key={t} className="tag dim">{t}</span>)}
-          {job.status === 'success' && (job.provider === 'claude' ? <span className="tag dim">Made with Claude</span> : job.provider === 'google' ? <span className="tag dim">Billed by Google</span> : <span className={`tag ${cost > 0 ? 'cost' : 'free'}`}>{cost > 0 ? fmtCost(cost) : 'Free'}</span>)}
+          {job.status === 'success' && (job.provider === 'claude' ? <span className="tag dim">Made with Claude</span> : job.provider === 'google' ? <span className="tag dim">Billed by Google</span> : (cost > 0 || job.provider !== 'runware') && <span className={`tag ${cost > 0 ? 'cost' : 'free'}`}>{cost > 0 ? fmtCost(cost) : 'Free'}</span>)}
           <span className="spacer" />
           {out && src && job.kind === 'image' && <button className="ic" title="Animate this image" onClick={() => onAnimate(out.url)}><Play /> Animate</button>}
           {src && <a className="ic" href={src} target="_blank" rel="noreferrer" download={`clipeeze-${job.id.slice(0, 8)}`} title="Download"><Download /></a>}
@@ -391,7 +393,7 @@ function Composer({ kind, plan, models, keys, onSubmit, handoff, clearHandoff, m
   const set = (k: keyof Settings, v: string | number) => setS(fixSettings(mode, { ...settings, [k]: v } as Settings, k))
   const useDraft = !!model.draft && draft
   const rawEst = estimate(model, settings, { audio: model.audio ? audio : undefined, draft: useDraft, count: kind === 'image' ? count : 1 })
-  const est = rawEst && markup != null ? rawEst * (1 + markup / 100) : rawEst
+  const est = rawEst && markup != null ? rawEst * markup : rawEst
 
   const upload = async (f: File | undefined, apply: (d: string) => void) => {
     if (!f) return
@@ -441,7 +443,7 @@ function Composer({ kind, plan, models, keys, onSubmit, handoff, clearHandoff, m
             {model.draft && <button className={`toggle ${draft ? 'on' : ''}`} title="Low-cost preview render" onClick={() => setDraft(d => !d)}>Draft {draft ? 'on' : 'off'}</button>}
             {kind === 'image' && model.maxCount > 1 && <Menu label={`×${count}`} options={['1', '2', '3', '4'].slice(0, model.maxCount)} value={String(count)} onPick={v => setCount(Number(v))} render={v => `×${v}`} />}
             <span className="spacer" />
-            <span className={`est ${est === 0 ? 'free' : ''}`} title="Price for this creation">{est === 0 ? 'Free' : est == null ? '' : markup != null ? fmtCost(est) : `Est. ${fmtCost(est)}`}</span>
+            <span className={`est ${est === 0 ? 'free' : ''}`} title="Price for this creation">{est === 0 ? 'Free' : est == null ? '' : markup != null ? `${fmtCredits(Math.ceil(est * CREDITS_PER_USD))} credits` : `Est. ${fmtCost(est)}`}</span>
             <button className="generate" onClick={go}>Create</button>
           </div>
           {err && <p className="err-line">{err}</p>}
@@ -659,6 +661,7 @@ function Viewer({ job, onClose }: { job: Job; onClose: () => void }) {
   )
 }
 
+const PACKS = [5, 10, 25, 50, 100]
 function CreditsModal({ balance, payments, onClose }: { balance: number; payments: boolean; onClose: () => void }) {
   const [amount, setAmount] = useState(10)
   const [busy, setBusy] = useState(false)
@@ -670,14 +673,18 @@ function CreditsModal({ balance, payments, onClose }: { balance: number; payment
   }
   return (
     <div className="overlay" onClick={onClose}><div className="modal small-modal" onClick={e => e.stopPropagation()}>
-      <div className="modal-head"><h3>Add credit</h3><button className="x" onClick={onClose} title="Close"><Close size={16} /></button></div>
-      <div className="balance-box"><span>Your balance</span><b>{fmtUSD(balance)}</b></div>
-      <p className="modal-sub">Pick an amount. Credit is used for videos, images and designs. Free models stay free.</p>
-      <div className="amounts">{[5, 10, 25, 50, 100].map(a => <button key={a} className={amount === a ? 'on' : ''} onClick={() => setAmount(a)}>${a}</button>)}</div>
-      <label className="custom-amt">Other amount <span>$</span><input type="number" min={5} max={1000} value={amount} onChange={e => setAmount(Math.max(0, Math.round(Number(e.target.value) || 0)))} /></label>
+      <div className="modal-head"><h3>Get credits</h3><button className="x" onClick={onClose} title="Close"><Close size={16} /></button></div>
+      <div className="balance-box"><span>You have</span><b>{fmtCredits(balance)} <small>credits</small></b></div>
+      <p className="modal-sub">Choose a pack. Credits are used for videos, images and designs, and the cost is shown before you create.</p>
+      <div className="packs">{PACKS.map(a => (
+        <button key={a} className={amount === a ? 'on' : ''} onClick={() => setAmount(a)}>
+          <b>{fmtCredits(a * CREDITS_PER_USD)}</b><span>credits</span><em>${a}</em>
+        </button>))}
+      </div>
+      <label className="custom-amt">Or enter an amount <span>$</span><input type="number" min={5} max={1000} value={amount} onChange={e => setAmount(Math.max(0, Math.round(Number(e.target.value) || 0)))} /> = {fmtCredits(amount * CREDITS_PER_USD)} credits</label>
       {err && <p className="err-line">{err}</p>}
-      <button className="cta wide" disabled={busy || !payments || amount < 5} onClick={pay}>{!payments ? 'Payments coming soon' : busy ? 'Opening secure checkout…' : `Pay $${amount} by card`}</button>
-      <p className="fine">Secure payment by Dodo Payments. A small payment fee is taken from the amount.</p>
+      <button className="cta wide" disabled={busy || !payments || amount < 5} onClick={pay}>{!payments ? 'Payments coming soon' : busy ? 'Opening secure checkout…' : `Get ${fmtCredits(amount * CREDITS_PER_USD)} credits for $${amount}`}</button>
+      <p className="fine">Secure card payment by Dodo Payments.</p>
     </div></div>
   )
 }

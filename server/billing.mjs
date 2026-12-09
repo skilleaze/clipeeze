@@ -75,7 +75,7 @@ export const claudeHoldUSD = (model, maxOut, inputGuess = 20000) => {
   return (inputGuess * i + maxOut * o) / 1e6;
 };
 
-const money = n => `$${(n / MICRO).toFixed(2)}`;
+const money = n => `${Math.round(n / 100).toLocaleString("en-US")} credits`;
 
 /** Takes payment before a generation. Sends the error response itself and returns null when it can't. */
 export async function charge(req, res, costUSD, note) {
@@ -84,7 +84,7 @@ export async function charge(req, res, costUSD, note) {
   if (costUSD == null || !Number.isFinite(costUSD)) { res.status(400).json({ error: "This option can't be priced right now. Try another setting or model." }); return null; }
   const out = await rpc("cz_charge", { p_uid: user.id, p_cost: Math.ceil(costUSD * MICRO), p_ref: null, p_note: String(note).slice(0, 200) });
   if (!out.ok) {
-    res.status(402).json({ error: `Not enough credit. This costs ${money(out.price)} and your balance is ${money(out.balance || 0)}.`, code: "credit", price: out.price, balance: out.balance });
+    res.status(402).json({ error: `Not enough credits. This needs ${money(out.price)} and you have ${money(out.balance || 0)}.`, code: "credit", price: out.price, balance: out.balance });
     return null;
   }
   return { user, ledger: out.ledger, price: out.price, balance: out.balance };
@@ -162,7 +162,7 @@ export function billingRoutes(limit) {
     if (!user) return res.json({ enabled: true, signedIn: false });
     try {
       const me = await rpc("cz_me", { p_uid: user.id });
-      res.json({ enabled: true, signedIn: true, balance: me.balance, markup: me.markup, isAdmin: isAdmin(user), payments: !!DODO_KEY });
+      res.json({ enabled: true, signedIn: true, balance: me.balance, markup: me.markup, fee: Number(me.fee) || 0, isAdmin: isAdmin(user), payments: !!DODO_KEY });
     } catch (e) { console.error(e.message); res.status(502).json({ error: "Couldn't load your balance." }); }
   });
 
