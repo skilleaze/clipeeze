@@ -8,12 +8,11 @@ import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { billingOn, platform, charge, refund, pending, userOf } from "./billing.mjs";
-import { publicVoices as voices, myVoices, canUseVoice, speak } from "./audio.mjs";
+import { publicVoices as voices, myVoices, canUseVoice, speak, audioReady } from "./audio.mjs";
 
 const run = promisify(execFile);
-const ELEVEN = process.env.ELEVENLABS_API_KEY || "";
 const PUBLIC_URL = (process.env.PUBLIC_URL || "https://clipeeze-production.up.railway.app").replace(/\/+$/, "");
-const TTS_USD_PER_CHAR = Number(process.env.TTS_USD_PER_CHAR) || 0.0003;
+const TTS_USD_PER_CHAR = Number(process.env.TTS_USD_PER_CHAR) || 0.00001;
 const MAX_SECONDS = 60;
 const DIR = path.join(os.tmpdir(), "clipeazy-avatar");
 
@@ -76,7 +75,7 @@ export function avatarRoutes({ limit, runware, friendlyError }) {
     const user = await userOf(req).catch(() => null);
     const mine = (await myVoices(user?.id)).map(v => ({ id: v.id, name: v.name, preview: null, gender: "", accent: "", age: "", about: "Your voice", mine: true }));
     list = [...mine, ...list];
-    res.json({ available: ready(), voices: list, tts: !!ELEVEN && list.length > 0, maxSeconds: MAX_SECONDS,
+    res.json({ available: ready(), voices: list, tts: audioReady(), maxSeconds: MAX_SECONDS,
       models: Object.entries(AVATAR_MODELS).map(([k, m]) => ({ key: k, name: m.name, perSecond: m.perSecond })) });
   });
 
@@ -111,7 +110,7 @@ export function avatarRoutes({ limit, runware, friendlyError }) {
 
   // Hear the script in the chosen voice before making the video (counts toward nothing; short scripts only).
   r.post("/preview", limit(20, 60_000), express.json({ limit: "32kb" }), async (req, res) => {
-    if (!ELEVEN) return res.status(503).json({ error: "Voices aren't available yet." });
+    if (!audioReady()) return res.status(503).json({ error: "Voices aren't available yet." });
     const text = String(req.body?.text || "").trim().slice(0, 200);
     const voice = String(req.body?.voice || "");
     if (!text || !(await canUseVoice((await userOf(req).catch(() => null))?.id, voice))) return res.status(400).json({ error: "Type a few words first." });
@@ -134,7 +133,7 @@ export function avatarRoutes({ limit, runware, friendlyError }) {
     const voice = typeof b.voice === "string" ? b.voice : "";
     const upload = dataUri(b.audio, "audio");
     if (!script && !upload) return res.status(400).json({ error: "Type what they should say, or upload a voice recording." });
-    if (script && !upload && (!ELEVEN || !/^[A-Za-z0-9]{10,40}$/.test(voice))) return res.status(400).json({ error: "Choose a voice." });
+    if (script && !upload && (!audioReady() || !voice)) return res.status(400).json({ error: "Choose a voice." });
 
     await fsp.mkdir(DIR, { recursive: true });
     const id = randomUUID();
