@@ -88,7 +88,7 @@ export async function charge(req, res, costUSD, note) {
       res.status(402).json({ error: "We're adding credits from your saved card. Try again in a few seconds.", code: "topping_up" });
       return null;
     }
-    res.status(402).json({ error: `Not enough credits. This needs ${money(out.price)} and you have ${money(out.balance || 0)}.`, code: "credit", price: out.price, balance: out.balance });
+    res.status(402).json({ error: "Add credits to keep creating.", code: "credit" });
     return null;
   }
   // Top up early so the balance rarely runs out mid-project.
@@ -203,6 +203,19 @@ export function billingRoutes(limit) {
 
   r.use(express.json({ limit: "16kb" }));
 
+  // Current promotion, shown to everyone (cached briefly).
+  let offerCache = { at: 0, value: null };
+  r.get("/offer", async (_req, res) => {
+    if (!billingOn) return res.json({ offer: null });
+    if (Date.now() - offerCache.at > 60_000) {
+      try {
+        const rr = await fetch(`${SB_URL}/rest/v1/rpc/cz_offer`, { method: "POST", headers: { apikey: SB_KEY, Authorization: `Bearer ${SB_KEY}`, "Content-Type": "application/json" }, body: "{}" });
+        offerCache = { at: Date.now(), value: rr.ok ? await rr.json() : null };
+      } catch { offerCache = { at: Date.now(), value: null }; }
+    }
+    res.json({ offer: offerCache.value });
+  });
+
   r.get("/me", limit(120, 60_000), async (req, res) => {
     if (!billingOn) return res.json({ enabled: false });
     const user = await userOf(req);
@@ -280,6 +293,13 @@ export function billingRoutes(limit) {
     const d = Number(req.body?.defaultMarkup), fp = Number(req.body?.feePct), ff = Number(req.body?.feeFixedCents);
     if (![d, fp, ff].every(Number.isFinite) || d < 0 || d > 100 || fp < 0 || fp > 30 || ff < 0 || ff > 500) return res.status(400).json({ error: "Check the numbers." });
     try { await rpc("cz_admin_settings", { p_default: Math.round(d), p_fee_pct: fp, p_fee_fixed: Math.round(ff) }); res.json({ ok: true }); }
+    catch (e) { console.error(e.message); res.status(502).json({ error: "Couldn't save." }); }
+  });
+  r.post("/admin/offer", limit(30, 60_000), admin, async (req, res) => {
+    const pct = Number(req.body?.pct); const label = String(req.body?.label || "").slice(0, 80);
+    const ends = req.body?.ends ? new Date(req.body.ends) : null;
+    if (!Number.isInteger(pct) || pct < 0 || pct > 90 || (ends && isNaN(ends))) return res.status(400).json({ error: "Check the offer." });
+    try { await rpc("cz_admin_offer", { p_pct: pct, p_label: label, p_ends: ends ? ends.toISOString() : null }); offerCache.at = 0; res.json({ ok: true }); }
     catch (e) { console.error(e.message); res.status(502).json({ error: "Couldn't save." }); }
   });
   r.post("/admin/markup", limit(60, 60_000), admin, async (req, res) => {

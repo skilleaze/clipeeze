@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api, fmtCredits, fmtUSD, toCredits } from './lib'
 
-type Settings = { default_markup: number; fee_pct: number; fee_fixed_cents: number; dodo_product_id: string | null }
+type Settings = { default_markup: number; fee_pct: number; fee_fixed_cents: number; dodo_product_id: string | null; offer_pct: number; offer_label: string | null; offer_ends: string | null }
 type U = { user_id: string; email: string; markup: number | null; balance: number; created_at: string; spent: number; cost: number; topped_up: number }
 type L = { id: number; email: string; kind: string; amount: number; cost: number | null; markup: number | null; note: string | null; created_at: string }
 type Overview = { settings: Settings; users: U[]; recent: L[] }
@@ -13,6 +13,7 @@ export default function Admin() {
   const [err, setErr] = useState('')
   const [msg, setMsg] = useState('')
   const [q, setQ] = useState('')
+  const [offer, setOffer] = useState({ pct: 0, label: '', ends: '' })
   const [form, setForm] = useState({ defaultMarkup: 20, feePct: 8, feeFixedCents: 0 })
 
   const load = useCallback(async () => {
@@ -20,6 +21,7 @@ export default function Admin() {
       const d = await api<Overview>('/api/billing/admin', {})
       setData(d)
       setForm({ defaultMarkup: d.settings.default_markup, feePct: Number(d.settings.fee_pct), feeFixedCents: d.settings.fee_fixed_cents })
+      setOffer({ pct: d.settings.offer_pct || 0, label: d.settings.offer_label || '', ends: d.settings.offer_ends ? d.settings.offer_ends.slice(0, 10) : '' })
     } catch (e) { setErr((e as Error).message) }
   }, [])
   useEffect(() => { load() }, [load])
@@ -67,6 +69,30 @@ export default function Admin() {
           </label>
         </div>
         <button className="cta" onClick={() => post('/api/billing/admin/settings', form, 'Pricing saved')}>Save pricing</button>
+      </div>
+
+      <div className="glass admin-card">
+        <h3>Offer</h3>
+        <p className="muted">A real discount on every creation, shown to all visitors as a banner. It lowers what users pay; your provider cost stays the same.</p>
+        <div className="form-grid">
+          <label>Discount
+            <select value={offer.pct} onChange={e => setOffer({ ...offer, pct: Number(e.target.value) })}>
+              {Array.from({ length: 19 }, (_, i) => i * 5).map(p => <option key={p} value={p}>{p === 0 ? 'No offer' : `${p}% off`}</option>)}
+            </select>
+            {offer.pct > 0 && <small className={(1 + form.defaultMarkup / 100) * (1 + form.feePct / 100) * (1 - offer.pct / 100) < 1 ? 'warn' : ''}>
+              {(1 + form.defaultMarkup / 100) * (1 + form.feePct / 100) * (1 - offer.pct / 100) < 1
+                ? `Below cost: you lose about ${Math.round((1 - (1 + form.defaultMarkup / 100) * (1 + form.feePct / 100) * (1 - offer.pct / 100)) * 100)}% on every creation`
+                : `You still earn about ${Math.round(((1 + form.defaultMarkup / 100) * (1 + form.feePct / 100) * (1 - offer.pct / 100) - 1) * 100)}% over cost (default markup)`}
+            </small>}
+          </label>
+          <label>Banner title
+            <input placeholder="Launch offer" value={offer.label} maxLength={80} onChange={e => setOffer({ ...offer, label: e.target.value })} />
+          </label>
+          <label>Ends on (optional)
+            <input type="date" value={offer.ends} onChange={e => setOffer({ ...offer, ends: e.target.value })} />
+          </label>
+        </div>
+        <button className="cta" onClick={() => post('/api/billing/admin/offer', { pct: offer.pct, label: offer.label, ends: offer.ends ? `${offer.ends}T23:59:59` : null }, offer.pct ? 'Offer is live' : 'Offer turned off')}>{offer.pct ? 'Save offer' : 'Save (no offer)'}</button>
       </div>
 
       <div className="glass admin-card">

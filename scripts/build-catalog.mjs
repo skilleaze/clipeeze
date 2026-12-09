@@ -14,6 +14,7 @@ function ratesFor(air, kind) {
 
 // [air, display name, maker, tagline, badge]
 const VIDEO = [
+  ["bytedance:seedance@2.5-flash", "Seedance 2.5 Flash", "ByteDance", "Seedance 2.5 quality, faster and lighter", "Value"],
   ["bytedance:seedance@2.5", "Seedance 2.5", "ByteDance", "Cinematic multi-shot video with native audio", "Top"],
   ["bytedance:seedance@2.0", "Seedance 2.0", "ByteDance", "Rich motion and camera work, up to 15s", ""],
   ["bytedance:seedance@2.0-fast", "Seedance 2.0 Fast", "ByteDance", "Quicker, cheaper Seedance for drafts", "Value"],

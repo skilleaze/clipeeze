@@ -29,6 +29,7 @@ export default function App() {
   const [me, setMe] = useState<Me | null>(null)
   const [credits, setCredits] = useState(false)
   const [askSignIn, setAskSignIn] = useState(false)
+  const [offer, setOffer] = useState<{ pct: number; label: string | null; ends: string | null } | null>(null)
   const models = useMemo(() => allModels(local).filter(m => !bill || (m.provider !== 'google' && m.provider !== 'local' && (m.provider !== 'cloudflare' || freeCloud) && (m.provider !== 'runware' || m.rates.length > 0))), [local, bill, freeCloud])
 
   const [user, setUser] = useState<User | null>(null)
@@ -77,6 +78,7 @@ export default function App() {
     } catch { /* offline */ }
   }, [])
   useEffect(() => { if (bill) refreshMe() }, [bill, userId, refreshMe])
+  useEffect(() => { if (bill) fetch('/api/billing/offer').then(r => r.json()).then(r => setOffer(r.offer || null)).catch(() => {}) }, [bill])
   useEffect(() => {
     const q = new URLSearchParams(location.search)
     if (q.get('topup') !== 'done') return
@@ -211,6 +213,7 @@ export default function App() {
         </div>
       </header>
 
+      {offer && <div className="offer-bar"><b>{offer.label || 'Launch offer'}</b><span>{offer.pct}% off every video, image and avatar{offer.ends ? ` until ${new Date(offer.ends).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}` : ''}</span>{user && <button onClick={() => setCredits(true)}>Get credits</button>}</div>}
       {syncNote && <div className="note" onClick={() => setSyncNote('')}>{syncNote} <span><Close size={12} /></span></div>}
       {tab === 'admin' && me?.isAdmin ? <main className="design-wrap"><Admin /></main> :
       tab === 'avatar' ? <main className="design-wrap">
@@ -244,7 +247,7 @@ export default function App() {
         if (user) saveVault(k).catch(() => setSyncNote('Couldn’t save your keys to your account. They’re saved on this device.'))
       }} />}
       {viewer && <Viewer job={viewer} onClose={() => setViewer(null)} />}
-      {credits && <CreditsModal balance={toCredits(me?.balance ?? 0)} payments={!!me?.payments} autoOn={!!me?.autoOn} autoAmount={me?.autoAmount ?? 10} onChanged={refreshMe} onClose={() => setCredits(false)} />}
+      {credits && <CreditsModal offer={offer?.pct ?? 0} balance={toCredits(me?.balance ?? 0)} payments={!!me?.payments} autoOn={!!me?.autoOn} autoAmount={me?.autoAmount ?? 10} onChanged={refreshMe} onClose={() => setCredits(false)} />}
       {askSignIn && <div className="overlay" onClick={() => setAskSignIn(false)}><div className="modal small-modal" onClick={e => e.stopPropagation()}>
         <div className="modal-head"><h3>Sign in to create</h3><button className="x" onClick={() => setAskSignIn(false)} title="Close"><Close size={16} /></button></div>
         <p className="modal-sub">Sign in with Google so your credit and your creations are saved to your account.</p>
@@ -671,7 +674,7 @@ function Viewer({ job, onClose }: { job: Job; onClose: () => void }) {
 
 const PACKS = [5, 10, 25, 50, 100]
 const AUTO = [10, 25, 50, 100]
-function CreditsModal({ balance, payments, autoOn, autoAmount, onChanged, onClose }: { balance: number; payments: boolean; autoOn: boolean; autoAmount: number; onChanged: () => void; onClose: () => void }) {
+function CreditsModal({ offer, balance, payments, autoOn, autoAmount, onChanged, onClose }: { offer: number; balance: number; payments: boolean; autoOn: boolean; autoAmount: number; onChanged: () => void; onClose: () => void }) {
   const [mode, setMode] = useState<'auto' | 'once'>(autoOn ? 'once' : 'auto')
   const [amount, setAmount] = useState(10)
   const [auto, setAuto] = useState(autoAmount)
@@ -689,6 +692,7 @@ function CreditsModal({ balance, payments, autoOn, autoAmount, onChanged, onClos
     <div className="overlay" onClick={onClose}><div className="modal small-modal" onClick={e => e.stopPropagation()}>
       <div className="modal-head"><h3>Credits</h3><button className="x" onClick={onClose} title="Close"><Close size={16} /></button></div>
       <div className="balance-box"><span>You have</span><b>{fmtCredits(balance)} <small>credits</small></b></div>
+      {offer > 0 && <div className="offer-note"><b>{offer}% off</b> is applied to everything you create right now.</div>}
       {autoOn ? (
         <div className="auto-on">
           <b>Pay as you go is on</b>

@@ -617,3 +617,11 @@ body { background: transparent !important; }
 .upbar { width: 70%; height: 6px; border-radius: 3px; background: rgba(255,255,255,.12); overflow: hidden; }
 .upbar i { display: block; height: 100%; background: var(--grad); transition: width .2s; }
 .av-card .seg { margin: 0; }
+
+.offer-bar { display: flex; align-items: center; justify-content: center; gap: 12px; flex-wrap: wrap; padding: 9px 16px; background: linear-gradient(110deg, rgba(255,122,69,.22), rgba(255,61,139,.22), rgba(168,85,247,.22)); border-bottom: 1px solid var(--glass-line); backdrop-filter: var(--blur); font-size: 14px; color: #fff; }
+.offer-bar b { background: var(--grad); padding: 3px 10px; border-radius: 999px; font-size: 12.5px; font-weight: 700; }
+.offer-bar span { color: rgba(255,255,255,.9); }
+.offer-bar button { font: inherit; font-size: 13px; font-weight: 600; padding: 5px 14px; border-radius: 999px; border: 1px solid rgba(255,255,255,.35); background: rgba(255,255,255,.1); color: #fff; cursor: pointer; }
+.offer-note { margin-top: 10px; padding: 10px 14px; border-radius: 14px; background: rgba(255,61,139,.1); border: 1px solid rgba(255,61,139,.3); font-size: 14px; color: rgba(255,255,255,.9); }
+.offer-note b { color: #ff9cc2; }
+.admin small.warn { color: #f19a92; }

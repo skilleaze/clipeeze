@@ -66,7 +66,7 @@ export function fixSettings(mode: ModeOptions, s: Settings, changed?: keyof Sett
   }
   return norm
 }
-const pickTier = (t: string[]) => t.includes('720p') ? '720p' : t.includes('1K') ? '1K' : t[0]
+const pickTier = (t: string[]) => t.includes('480p') ? '480p' : t.includes('720p') ? '720p' : t.includes('1K') ? '1K' : t[0]
 const pickDuration = (d: number[]) => d.includes(5) ? 5 : d.includes(4) ? 4 : d[0]
 
 /** Best-effort cost estimate from the provider's published price list. */
