@@ -65,3 +65,19 @@ avatar) without a Clipeazy wallet: the partner charges its own customers. Each p
 call is logged as a `partnerUsage` line with its provider cost. Partner calls skip the
 per-IP rate limits. `POST /api/avatar/voice-from-video {videoId, consent: true}` clones the
 voice of the person in an uploaded video.
+
+## Sketcheaze (architecture app, same server)
+
+`sketch/` is a second front end for architects: upload a rough sketch and Claude draws a measured
+2D plan (walls, doors, windows, room areas, dimension chains, A3 title block), which becomes a 3D
+model you can orbit or walk through. Changes are made by asking (text, reference photos or video).
+Downloads: PDF (all floors), DXF (AutoCAD, metres, layered), DAE (SketchUp: File → Import), GLB, SVG, JSON.
+
+- Everything is drawn from one building model (`sketch/src/model.ts`); Claude returns that model
+  through a forced tool call in `server/sketch.mjs` (`POST /api/sketch/ai`, then poll `GET /api/sketch/ai/:id`).
+- Billing, sign-in and credits are the shared Clipeazy wallet. Sketch → plan uses `SKETCH_MODEL_CREATE`
+  (default claude-opus-5-5); edits use `SKETCH_MODEL_EDIT` (default claude-sonnet-5-5).
+- Served on the hosts in `SKETCH_HOSTS` (default `sketcheaze.com,www.sketcheaze.com`) and at `/sketch/` on any host.
+  Add the domain to Supabase Auth redirect URLs. Payments started there return there (`EXTRA_PUBLIC_URLS`).
+
+    npm --prefix sketch ci && npm --prefix sketch run build   # then npm start, open /sketch/

@@ -5,6 +5,13 @@ RUN npm ci
 COPY web/ ./
 RUN npm run build
 
+FROM node:22-alpine AS sketch
+WORKDIR /app/sketch
+COPY sketch/package.json sketch/package-lock.json ./
+RUN npm ci
+COPY sketch/ ./
+RUN npm run build
+
 FROM node:22-alpine
 RUN apk add --no-cache chromium ffmpeg font-dejavu font-noto font-noto-arabic font-noto-emoji fontconfig \
     && fc-cache -f
@@ -15,6 +22,7 @@ COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
 COPY server/ ./server/
 COPY --from=web /app/web/dist ./web/dist
+COPY --from=sketch /app/sketch/dist ./sketch/dist
 USER node
 EXPOSE 3000
 CMD ["node", "server/index.mjs"]

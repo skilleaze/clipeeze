@@ -14,6 +14,7 @@ import { editorRoutes } from "./editor.mjs";
 import { audioRoutes } from "./audio.mjs";
 import { renderAvailable } from "./render.mjs";
 import { avatarRoutes } from "./avatar.mjs";
+import { sketchRoutes } from "./sketch.mjs";
 import { billingOn, billingRoutes, platform, charge, settle, refund, pending, estimateUSD, userOf, partnerOf } from "./billing.mjs";
 const PLATFORM = billingOn;
 
@@ -273,8 +274,23 @@ app.use("/api/account", accountRoutes(limit));
 app.use("/api/design", designRoutes(limit));
 app.use("/api/edit", editorRoutes(limit));
 app.use("/api/audio", audioRoutes(limit));
+app.use("/api/sketch", sketchRoutes(limit));
 
 app.use("/api", (_req, res) => res.status(404).json({ error: "Not found" }));
+
+// Sketcheaze (architecture app) shares this server. It is served on its own domain,
+// and at /sketch/ on any domain for previews.
+const sketchDist = path.join(here, "..", "sketch", "dist");
+const SKETCH_HOSTS = (process.env.SKETCH_HOSTS || "sketcheaze.com,www.sketcheaze.com").split(",").map(s => s.trim().toLowerCase()).filter(Boolean);
+const isSketchHost = req => SKETCH_HOSTS.includes((req.hostname || "").toLowerCase());
+if (existsSync(sketchDist)) {
+  const sketchStatic = express.static(sketchDist, { index: false, maxAge: "1h" });
+  const sketchIndex = (_req, res) => res.sendFile(path.join(sketchDist, "index.html"));
+  app.get(["/sketch", "/sketch/"], sketchIndex);
+  app.use("/sketch", sketchStatic);
+  app.use((req, res, next) => isSketchHost(req) ? sketchStatic(req, res, next) : next());
+  app.get(/.*/, (req, res, next) => isSketchHost(req) ? sketchIndex(req, res) : next());
+}
 
 const dist = path.join(here, "..", "web", "dist");
 if (existsSync(dist)) {

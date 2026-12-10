@@ -21,6 +21,14 @@ const DODO_KEY = process.env.DODO_API_KEY || "";
 const DODO_WEBHOOK = process.env.DODO_WEBHOOK_SECRET || "";
 const DODO_BASE = process.env.DODO_MODE === "live" ? "https://live.dodopayments.com" : "https://test.dodopayments.com";
 const PUBLIC_URL = (process.env.PUBLIC_URL || "https://clipeeze-production.up.railway.app").replace(/\/+$/, "");
+// Payments started on a sister site (Sketcheaze) return there.
+const RETURN_ORIGINS = [PUBLIC_URL, ...(process.env.EXTRA_PUBLIC_URLS || "https://sketcheaze.com,https://www.sketcheaze.com").split(",")].map(s => s.trim().replace(/\/+$/, "")).filter(Boolean);
+const returnUrl = req => {
+  const o = (req.get("origin") || "").replace(/\/+$/, "");
+  const base = RETURN_ORIGINS.includes(o) ? o : PUBLIC_URL;
+  const page = req.body?.from === "sketch" && base === PUBLIC_URL ? "/sketch/" : "/";
+  return `${base}${page}?topup=done`;
+};
 
 export const billingOn = !!(SB_URL && SB_KEY && SECRET);
 export const MICRO = 1_000_000;
@@ -300,7 +308,7 @@ export function billingRoutes(limit) {
         product_cart: [{ product_id: product, quantity: 1 }],
         customer: { email: user.email },
         metadata: { uid: user.id, kind: "plan" },
-        return_url: `${PUBLIC_URL}/?topup=done`,
+        return_url: returnUrl(req),
       });
       if (!out.checkout_url) throw new Error("no checkout_url");
       res.json({ url: out.checkout_url });
@@ -342,7 +350,7 @@ export function billingRoutes(limit) {
         product_cart: [{ product_id: product, quantity: 1, amount: Math.round(dollars * 100) }],
         customer: { email: user.email },
         metadata: { uid: user.id },
-        return_url: `${PUBLIC_URL}/?topup=done`,
+        return_url: returnUrl(req),
       });
       if (!out.checkout_url) throw new Error("no checkout_url");
       res.json({ url: out.checkout_url });
@@ -364,7 +372,7 @@ export function billingRoutes(limit) {
         customer: { email: user.email },
         subscription_data: { on_demand: { mandate_only: false, product_price: dollars * 100, product_currency: "USD", product_description: "Clipeazy credits (pay as you go)" } },
         metadata: { uid: user.id, kind: "autopay", amount: String(dollars) },
-        return_url: `${PUBLIC_URL}/?topup=done`,
+        return_url: returnUrl(req),
       });
       if (!out.checkout_url) throw new Error("no checkout_url");
       res.json({ url: out.checkout_url });

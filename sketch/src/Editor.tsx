@@ -1,0 +1,301 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import type { AiImage } from './api'
+import { ApiError, download, draft, fileName, fileToImage, videoFrames } from './api'
+import type { Building } from './model'
+import { area, fmt, netPolygon, normalize, polygonArea, round, setWallLength, wallLength } from './model'
+import type { Message, Project } from './store'
+import { newId, saveProject } from './store'
+import PlanView from './PlanView'
+import View3D from './View3D'
+import type { View3DHandle } from './View3D'
+import { sheetSvg } from './sheet'
+
+export interface Start { sketch?: string; prompt?: string }
+interface Attachment { id: string; role: AiImage['role']; data: string; name: string; video?: boolean }
+
+const SUGGESTIONS = [
+  'Add a second floor with 3 bedrooms and a family lounge',
+  'Make the front facade full height glass',
+  'Change the roof to a hip roof with grey tiles',
+  'Add a swimming pool and garden in the back',
+  'Add a double garage on the east side',
+  'Make the kitchen open plan with an island',
+  'Modern white villa with wood accents',
+]
+
+export default function Editor({ initial, start, onSaved, onNeed, onCharged }: {
+  initial: Project; start?: Start; onSaved: () => void; onNeed: (code: string) => void; onCharged: () => void
+}) {
+  const [p, setP] = useState<Project>(initial)
+  const [redo, setRedo] = useState<Building[]>([])
+  const [tab, setTab] = useState<'plan' | '3d'>(initial.building ? '3d' : 'plan')
+  const [level, setLevel] = useState(initial.building?.levels[0]?.id ?? 'L1')
+  const [cut, setCut] = useState<string>('all')
+  const [sel, setSel] = useState<string | null>(null)
+  const [text, setText] = useState('')
+  const [atts, setAtts] = useState<Attachment[]>([])
+  const [busy, setBusy] = useState<number | null>(null)
+  const [roof, setRoof] = useState(true)
+  const [furniture, setFurniture] = useState(true)
+  const [menu, setMenu] = useState(false)
+  const [note, setNote] = useState('')
+  const view3d = useRef<View3DHandle>(null)
+  const chat = useRef<HTMLDivElement>(null)
+  const file = useRef<HTMLInputElement>(null)
+  const abort = useRef<AbortController | null>(null)
+  const b = p.building
+
+  // Save whenever the project changes.
+  useEffect(() => { if (p.building || p.messages.length) { saveProject(p); onSaved() } }, [p]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { chat.current?.scrollTo({ top: chat.current.scrollHeight, behavior: 'smooth' }) }, [p.messages.length, busy !== null])
+  useEffect(() => { if (b && !b.levels.some(l => l.id === level)) setLevel(b.levels[0].id) }, [b, level])
+  useEffect(() => { if (note) { const t = setTimeout(() => setNote(''), 3500); return () => clearTimeout(t) } }, [note])
+
+  // A small picture of the plan for the projects list, until the 3D view provides one.
+  useEffect(() => {
+    if (!b || p.thumb) return
+    const t = setTimeout(() => planThumb(b).then(thumb => thumb && setP(x => x.thumb ? x : { ...x, thumb })), 600)
+    return () => clearTimeout(t)
+  }, [b]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Start straight away when opened from the home page with a sketch or a description.
+  const started = useRef(false)
+  useEffect(() => {
+    if (started.current || !start || (!start.sketch && !start.prompt)) return
+    started.current = true
+    run(start.prompt || '', start.sketch ? [{ id: newId(), role: 'sketch', data: start.sketch, name: 'sketch' }] : [])
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const say = (m: Omit<Message, 'id' | 'at'>) => setP(x => ({ ...x, messages: [...x.messages, { ...m, id: newId(), at: Date.now() }], updatedAt: Date.now() }))
+  const commit = (next: Building, rename?: string) => {
+    setP(x => ({ ...x, building: next, versions: x.building ? [...x.versions, x.building].slice(-20) : x.versions, name: rename ?? x.name, updatedAt: Date.now() }))
+    setRedo([])
+  }
+
+  async function run(prompt: string, images: Attachment[]) {
+    if (busy !== null) return
+    const sketch = images.find(i => i.role === 'sketch')
+    say({ role: 'user', text: prompt || (sketch ? 'Convert my sketch into a measured plan.' : 'Use these references.'), images: images.filter(i => !i.video || i.role === 'frame').slice(0, 4).map(i => i.data) })
+    setBusy(0)
+    const ctrl = new AbortController(); abort.current = ctrl
+    try {
+      const history = p.messages.filter(m => m.role === 'user').map(m => m.text).slice(-6)
+      const out = await draft({ prompt, images: images.map(({ role, data }) => ({ role, data })), building: sketch ? undefined : p.building ?? undefined, history }, s => setBusy(s), ctrl.signal)
+      const next = normalize(out.building)
+      if (p.building) next.name = p.name
+      if (!next.walls.length) throw new ApiError("Claude couldn't find any walls. Try a clearer, straight-on photo of the sketch.")
+      const firstTime = !p.building
+      commit(next, firstTime && next.name && next.name !== 'Untitled project' ? next.name : undefined)
+      say({ role: 'ai', text: out.summary || 'Done.', assumptions: out.assumptions })
+      if (firstTime) setTab('plan')
+      onCharged()
+    } catch (e) {
+      const err = e as ApiError
+      if (err.code === 'signin' || err.code === 'credit' || err.code === 'plan' || err.code === 'topping_up') onNeed(err.code)
+      if (err.message !== 'Cancelled.') say({ role: 'error', text: err.message })
+    } finally { setBusy(null); abort.current = null }
+  }
+
+  const send = () => {
+    const t = text.trim()
+    if (!t && !atts.length) return
+    if (!b && !atts.some(a => a.role === 'sketch') && !t) return
+    run(t, atts); setText(''); setAtts([])
+  }
+
+  const addFiles = async (files: FileList | null) => {
+    if (!files) return
+    for (const f of Array.from(files).slice(0, 6)) {
+      try {
+        if (f.type.startsWith('video/')) {
+          const frames = await videoFrames(f)
+          setAtts(a => [...a, ...frames.map(d => ({ id: newId(), role: 'frame' as const, data: d, name: f.name, video: true }))].slice(0, 8))
+        } else if (f.type.startsWith('image/')) {
+          const d = await fileToImage(f, b ? 1280 : 2000)
+          setAtts(a => [...a, { id: newId(), role: (b ? 'reference' : 'sketch') as AiImage['role'], data: d, name: f.name }].slice(0, 8))
+        }
+      } catch (e) { setNote((e as Error).message) }
+    }
+  }
+
+  const undo = () => setP(x => { const prev = x.versions[x.versions.length - 1]; if (!prev) return x; if (x.building) setRedo(r => [...r, x.building!]); return { ...x, building: prev, versions: x.versions.slice(0, -1), updatedAt: Date.now() } })
+  const redoIt = () => { const next = redo[redo.length - 1]; if (!next) return; setRedo(r => r.slice(0, -1)); setP(x => ({ ...x, versions: x.building ? [...x.versions, x.building] : x.versions, building: next, updatedAt: Date.now() })) }
+
+  const levelIdx = b ? Math.max(0, [...b.levels].sort((x, y) => x.elevation - y.elevation).findIndex(l => l.id === level)) : 0
+  const cutIdx = cut === 'all' || !b ? -1 : [...b.levels].sort((x, y) => x.elevation - y.elevation).findIndex(l => l.id === cut)
+  const sortedLevels = useMemo(() => b ? [...b.levels].sort((x, y) => x.elevation - y.elevation) : [], [b])
+
+  // ---- downloads ----
+  const base = fileName(p.name)
+  const exportAs = async (kind: string) => {
+    setMenu(false)
+    if (!b) return
+    try {
+      if (kind === 'pdf') { setNote('Preparing PDF…'); const { planPdf } = await import('./pdf'); download(await planPdf(b), `${base} plans.pdf`) }
+      if (kind === 'dxf') { const { planDxf } = await import('./dxf'); download(new Blob([planDxf(b)], { type: 'application/dxf' }), `${base}.dxf`) }
+      if (kind === 'svg') download(new Blob([sheetSvg(b, level).svg], { type: 'image/svg+xml' }), `${base} ${sortedLevels[levelIdx]?.name ?? ''}.svg`)
+      if (kind === 'dae') { const { exportDAE } = await import('./export3d'); download(exportDAE(b), `${base}.dae`) }
+      if (kind === 'glb') { const { exportGLB } = await import('./export3d'); download(await exportGLB(b), `${base}.glb`) }
+      if (kind === 'json') download(new Blob([JSON.stringify(b, null, 2)], { type: 'application/json' }), `${base}.sketcheaze.json`)
+      if (kind === 'png') { const s = view3d.current?.snapshot(); if (s) { const blob = await (await fetch(s)).blob(); download(blob, `${base} 3D view.jpg`) } else setNote('Open the 3D view first.') }
+    } catch (e) { setNote(`Download failed: ${(e as Error).message}`) }
+  }
+
+  // ---- selection ----
+  const wall = b && sel ? b.walls.find(w => w.id === sel) : null
+  const room = b && sel ? b.rooms.find(r => r.id === sel) : null
+  const patch = (fn: (x: Building) => Building) => { if (b) commit(normalize(fn(b))) }
+
+  return (
+    <div className="editor">
+      <aside className="side">
+        <div className="proj">
+          <input className="name" value={p.name} onChange={e => { const name = e.target.value.slice(0, 60); setP(x => ({ ...x, name, building: x.building ? { ...x.building, name } : x.building, updatedAt: Date.now() })) }} aria-label="Project name" />
+        </div>
+        <div className="chat" ref={chat}>
+          {!p.messages.length && !b && (
+            <div className="empty">
+              <b>Start your project</b>
+              <p>Upload a photo of your sketch with the paperclip, or describe the building you want.</p>
+            </div>
+          )}
+          {p.messages.map(m => (
+            <div key={m.id} className={`msg ${m.role}`}>
+              {m.images?.length ? <div className="imgs">{m.images.map((s, i) => <img key={i} src={s} alt="" />)}</div> : null}
+              <p>{m.text}</p>
+              {m.assumptions?.length ? <details><summary>What I assumed ({m.assumptions.length})</summary><ul>{m.assumptions.map((a, i) => <li key={i}>{a}</li>)}</ul></details> : null}
+            </div>
+          ))}
+          {busy !== null && (
+            <div className="msg ai working">
+              <span className="dots"><i /><i /><i /></span>
+              <p>{b ? 'Updating the design' : 'Reading your sketch and drawing the plan'}… {busy > 0 ? `${busy}s` : ''}</p>
+              <p className="fine">{b ? 'Usually 30–90 seconds.' : 'Usually 1–3 minutes for a full plan.'}</p>
+              <button className="link" onClick={() => abort.current?.abort()}>Stop waiting</button>
+            </div>
+          )}
+        </div>
+        {b && busy === null && <div className="chips">{SUGGESTIONS.slice(0, 4).map(s => <button key={s} onClick={() => setText(s)}>{s}</button>)}</div>}
+        <div className="composer">
+          {atts.length > 0 && <div className="atts">{atts.map(a => (
+            <span key={a.id} className="att"><img src={a.data} alt="" /><em>{a.role === 'sketch' ? 'Sketch' : a.role === 'frame' ? 'Video' : 'Reference'}</em><button onClick={() => setAtts(x => x.filter(y => y.id !== a.id))}>×</button></span>
+          ))}</div>}
+          <textarea value={text} onChange={e => setText(e.target.value)} rows={3} disabled={busy !== null}
+            placeholder={b ? 'Ask for a change: "move the kitchen to the back", "make bedroom 2 bigger", or add reference photos…' : 'Describe the building, or attach your sketch…'}
+            onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send() } }} />
+          <div className="row">
+            <button className="icon" title="Attach a sketch, reference photo or video" onClick={() => file.current?.click()} disabled={busy !== null}>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 11.5 12.5 20a5 5 0 0 1-7-7l9-9a3.5 3.5 0 0 1 5 5l-9 9a2 2 0 0 1-3-3l8-8" /></svg>
+            </button>
+            <input ref={file} type="file" accept="image/*,video/*" multiple hidden onChange={e => { addFiles(e.target.files); e.target.value = '' }} />
+            <span className="fine">{b ? 'Photos and videos are used as references' : 'Your sketch is read by Claude'}</span>
+            <div className="grow" />
+            <button className="primary" onClick={send} disabled={busy !== null || (!text.trim() && !atts.length)}>{b ? 'Apply' : 'Draw plan'}</button>
+          </div>
+        </div>
+      </aside>
+
+      <section className="stage">
+        <div className="bar">
+          <div className="seg">
+            <button className={tab === 'plan' ? 'on' : ''} onClick={() => setTab('plan')}>2D Plan</button>
+            <button className={tab === '3d' ? 'on' : ''} onClick={() => setTab('3d')}>3D</button>
+          </div>
+          {b && sortedLevels.length > 1 && tab === 'plan' && <div className="seg levels">{sortedLevels.map(l => <button key={l.id} className={l.id === level ? 'on' : ''} onClick={() => setLevel(l.id)}>{l.name}</button>)}</div>}
+          {b && sortedLevels.length > 1 && tab === '3d' && <div className="seg levels" title="Show the building up to this floor">
+            <button className={cut === 'all' ? 'on' : ''} onClick={() => setCut('all')}>All floors</button>
+            {sortedLevels.slice(0, -1).map(l => <button key={l.id} className={l.id === cut ? 'on' : ''} onClick={() => setCut(l.id)}>{l.name}</button>)}
+          </div>}
+          {b && tab === '3d' && <>
+            <label className="tog"><input type="checkbox" checked={roof} onChange={e => setRoof(e.target.checked)} /> Roof</label>
+            <label className="tog"><input type="checkbox" checked={furniture} onChange={e => setFurniture(e.target.checked)} /> Furniture</label>
+            <button className="ghost sm" onClick={() => { setRoof(false); view3d.current?.topView() }}>Top view</button>
+          </>}
+          {b && tab === 'plan' && <label className="tog"><input type="checkbox" checked={furniture} onChange={e => setFurniture(e.target.checked)} /> Furniture</label>}
+          <div className="grow" />
+          {b && <>
+            <button className="ghost sm" onClick={undo} disabled={!p.versions.length} title="Undo">↶</button>
+            <button className="ghost sm" onClick={redoIt} disabled={!redo.length} title="Redo">↷</button>
+            <div className="dl">
+              <button className="primary sm" onClick={() => setMenu(m => !m)}>Download</button>
+              {menu && <div className="menu" onMouseLeave={() => setMenu(false)}>
+                <button onClick={() => exportAs('pdf')}><b>PDF drawings</b><span>All floors, A3, to print or send</span></button>
+                <button onClick={() => exportAs('dxf')}><b>DXF for AutoCAD</b><span>Plans with layers, in metres</span></button>
+                <button onClick={() => exportAs('dae')}><b>SketchUp (.dae)</b><span>In SketchUp: File → Import</span></button>
+                <button onClick={() => exportAs('glb')}><b>3D model (.glb)</b><span>Blender, Rhino, Unreal, web</span></button>
+                <button onClick={() => exportAs('svg')}><b>SVG drawing</b><span>This floor, for Illustrator or Figma</span></button>
+                <button onClick={() => exportAs('png')}><b>3D view image</b><span>What you see in the 3D view</span></button>
+                <button onClick={() => exportAs('json')}><b>Project file</b><span>Full model as JSON</span></button>
+              </div>}
+            </div>
+          </>}
+        </div>
+
+        <div className="view">
+          {!b ? (
+            <div className="placeholder">
+              {busy !== null ? <><div className="spinner" /><p>Drawing your plan…</p></> : <><b>Your plan will appear here</b><p>Upload a sketch or describe the building on the left.</p></>}
+            </div>
+          ) : tab === 'plan'
+            ? <PlanView building={b} level={level} selected={sel} onSelect={setSel} furniture={furniture} />
+            : <View3D ref={view3d} building={b} roof={roof} furniture={furniture} maxLevel={cutIdx < 0 ? undefined : cutIdx} onReady={thumb => setP(x => x.thumb === thumb ? x : { ...x, thumb })} />}
+
+          {b && tab === 'plan' && (wall || room) && (
+            <div className="props">
+              <button className="x" onClick={() => setSel(null)}>×</button>
+              {wall && <WallProps key={wall.id + wallLength(wall)} wall={wall} b={b} onLength={l => patch(x => setWallLength(x, wall.id, l))}
+                onPatch={w => patch(x => ({ ...x, walls: x.walls.map(y => y.id === wall.id ? { ...y, ...w } : y) }))}
+                onDelete={() => { patch(x => ({ ...x, walls: x.walls.filter(y => y.id !== wall.id), openings: x.openings.filter(o => o.wall !== wall.id) })); setSel(null) }} />}
+              {room && <>
+                <h4>Room</h4>
+                <label>Name<input key={room.id} defaultValue={room.name} onBlur={e => { const v = e.target.value.trim(); if (v && v !== room.name) patch(x => ({ ...x, rooms: x.rooms.map(r => r.id === room.id ? { ...r, name: v } : r) })) }} /></label>
+                <p className="fine">Net area {area(Math.abs(polygonArea(netPolygon(b, room))))}. Click a wall to change its length, or ask on the left to resize this room.</p>
+                <label>Floor colour<input type="color" value={room.floor || b.materials.floor} onChange={e => patch(x => ({ ...x, rooms: x.rooms.map(r => r.id === room.id ? { ...r, floor: e.target.value } : r) }))} /></label>
+              </>}
+            </div>
+          )}
+          {b && tab === 'plan' && !sel && <div className="tip">Click a wall to change its length · click a room to rename it</div>}
+        </div>
+      </section>
+      {note && <div className="toast" onClick={() => setNote('')}>{note}</div>}
+    </div>
+  )
+}
+
+function WallProps({ wall, b, onLength, onPatch, onDelete }: { wall: Building['walls'][number]; b: Building; onLength: (l: number) => void; onPatch: (w: Partial<Building['walls'][number]>) => void; onDelete: () => void }) {
+  const [len, setLen] = useState(fmt(wallLength(wall)))
+  const n = b.openings.filter(o => o.wall === wall.id).length
+  const apply = () => { const v = Number(len); if (Number.isFinite(v) && v >= 0.2 && Math.abs(v - wallLength(wall)) > 0.004) onLength(round(v)) }
+  return <>
+    <h4>{wall.exterior ? 'External wall' : 'Internal wall'}</h4>
+    <label>Length (m)<input value={len} inputMode="decimal" onChange={e => setLen(e.target.value)} onBlur={apply} onKeyDown={e => e.key === 'Enter' && apply()} /></label>
+    <label>Thickness (m)
+      <select value={String(wall.thickness)} onChange={e => onPatch({ thickness: Number(e.target.value) })}>
+        {[...new Set([0.1, 0.15, 0.2, 0.25, 0.3, wall.thickness])].sort().map(t => <option key={t} value={String(t)}>{t.toFixed(2)}</option>)}
+      </select>
+    </label>
+    <label className="tog"><input type="checkbox" checked={!!wall.exterior} onChange={e => onPatch({ exterior: e.target.checked })} /> External wall</label>
+    <p className="fine">{n ? `${n} door${n > 1 ? 's' : ''} or window${n > 1 ? 's' : ''} on this wall. ` : ''}Changing the length moves everything beyond its end, so rooms stay square.</p>
+    <button className="ghost danger" onClick={onDelete}>Delete wall</button>
+  </>
+}
+
+function planThumb(b: Building): Promise<string> {
+  return new Promise(resolve => {
+    try {
+      const { svg } = sheetSvg(b, [...b.levels].sort((x, y) => x.elevation - y.elevation)[0].id)
+      const img = new Image()
+      img.onload = () => {
+        const c = document.createElement('canvas'); c.width = 480; c.height = 300
+        const ctx = c.getContext('2d'); if (!ctx) return resolve('')
+        ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, 480, 300)
+        // Crop the drawing area (left of the title block) and fit it.
+        const sw = 330, sh = 277, k = Math.min(480 / sw, 300 / sh) * 1.15
+        ctx.drawImage(img, 14 * 3, 10 * 3, sw * 3, sh * 3, (480 - sw * k) / 2, (300 - sh * k) / 2, sw * k, sh * k)
+        resolve(c.toDataURL('image/jpeg', 0.8))
+      }
+      img.onerror = () => resolve('')
+      img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg.replace(/width="420mm" height="297mm"/, 'width="1260" height="891"'))
+    } catch { resolve('') }
+  })
+}
