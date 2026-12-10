@@ -11,14 +11,16 @@ const SB_URL = (process.env.SUPABASE_URL || "").replace(/\/+$/, "");
 const SB_KEY = process.env.SUPABASE_KEY || "";
 const SECRET = process.env.BILLING_SECRET || "";
 const ADMINS = (process.env.ADMIN_EMAILS || "").split(",").map(s => s.trim().toLowerCase()).filter(Boolean);
+// A variable left as a placeholder ("paste ...") counts as not set.
+function envKey(name) { const v = (process.env[name] || "").trim(); return /^paste|^<|^$/i.test(v) ? "" : v; }
 export const platform = {
-  runware: process.env.RUNWARE_API_KEY || "",
-  anthropic: process.env.ANTHROPIC_API_KEY || "",
+  runware: envKey("RUNWARE_API_KEY"),
+  anthropic: envKey("ANTHROPIC_API_KEY"),
   cfAccount: process.env.CF_ACCOUNT_ID || "",
   cfToken: process.env.CF_API_TOKEN || "",
 };
-const DODO_KEY = process.env.DODO_API_KEY || "";
-const DODO_WEBHOOK = process.env.DODO_WEBHOOK_SECRET || "";
+const DODO_KEY = envKey("DODO_API_KEY");
+const DODO_WEBHOOK = envKey("DODO_WEBHOOK_SECRET");
 const DODO_BASE = process.env.DODO_MODE === "live" ? "https://live.dodopayments.com" : "https://test.dodopayments.com";
 const PUBLIC_URL = (process.env.PUBLIC_URL || "https://clipeeze-production.up.railway.app").replace(/\/+$/, "");
 
