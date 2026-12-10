@@ -46,7 +46,7 @@ button:disabled { opacity: .45; cursor: not-allowed; }
 /* header */
 .top { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 10px; padding: 12px 22px; background: rgba(243,246,251,.62); backdrop-filter: blur(20px) saturate(1.4); -webkit-backdrop-filter: blur(20px) saturate(1.4); border-bottom: 1px solid rgba(255,255,255,.6); box-shadow: 0 1px 0 var(--line); }
 .logo { display: inline-flex; align-items: center; }
-.logo img { display: block; height: 38px; width: auto; }
+.logo img { display: block; height: 44px; width: auto; }
 .top .link { text-decoration: none; }
 
 /* home */
