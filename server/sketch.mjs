@@ -85,6 +85,23 @@ EDITING
 
 Write the summary for a non-technical user in one or two short sentences.`;
 
+// Claude sometimes sends nested objects as JSON strings, or the model without its wrapper: accept all of these.
+function coerce(out, info) {
+  const parse = v => { if (typeof v !== "string") return v; try { return JSON.parse(v); } catch { return v; } };
+  out = parse(out);
+  if (out && typeof out === "object") {
+    let b = parse(out.building ?? out.model ?? out.plan ?? null);
+    if (b && typeof b === "object" && b.building) b = parse(b.building);
+    if (!b && Array.isArray(out.walls)) b = out;
+    if (b && typeof b === "object") for (const k of ["levels", "walls", "openings", "rooms", "furniture", "roof", "materials", "notes"]) b[k] = parse(b[k]);
+    if (b && Array.isArray(b.walls)) return { building: b, summary: typeof out.summary === "string" ? out.summary : "", assumptions: parse(out.assumptions) };
+  }
+  const keys = out && typeof out === "object" ? Object.keys(out).join(",") : typeof out;
+  const bt = out && typeof out === "object" ? typeof out.building : "-";
+  console.error(`sketch ai: no plan in reply (stop=${info.stop}, keys=${keys}, building=${bt}, tool json ${info.jsonLen} chars, text ${info.textLen} chars)`);
+  return out;
+}
+
 async function claudeTool(key, model, messages, onUsage) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 9 * 60_000);
@@ -133,8 +150,10 @@ async function claudeTool(key, model, messages, onUsage) {
       const o = JSON.parse(raw);
       return o.building ? o : { building: o, summary: "", assumptions: [] };
     };
-    try { return json.trim() ? JSON.parse(json) : fromText(); }
-    catch { throw Object.assign(new Error("Claude returned an incomplete drawing. Please try again."), { status: 502 }); }
+    let out;
+    try { out = json.trim() ? JSON.parse(json) : fromText(); }
+    catch { console.error(`sketch ai: unparseable reply (stop=${stop}, tool json ${json.length} chars, text ${text.length} chars): ${(json || text).slice(0, 300)}`); throw Object.assign(new Error("Claude returned an incomplete drawing. Please try again."), { status: 502 }); }
+    return coerce(out, { stop, jsonLen: json.length, textLen: text.length });
   } finally { clearTimeout(timer); }
 }
 
@@ -184,7 +203,13 @@ export function sketchRoutes(limit) {
     res.json({ id, charged: paid?.price ?? null });
     let usage = null;
     try {
-      const out = await withAnthropicBackup(key, k => claudeTool(k, model, [{ role: "user", content }], u => { usage = u; }));
+      const add = u => { usage = { input_tokens: (usage?.input_tokens || 0) + (u.input_tokens || 0), output_tokens: (usage?.output_tokens || 0) + (u.output_tokens || 0) }; };
+      let out = await withAnthropicBackup(key, k => claudeTool(k, model, [{ role: "user", content }], add));
+      if (!out?.building || !Array.isArray(out.building.walls)) {
+        // One more try, asking plainly for the tool call.
+        const again = [...content, { type: "text", text: "Reply ONLY by calling save_building with {summary, assumptions, building}, where building is a JSON object (not a string) with levels, walls, openings, rooms, furniture, roof and materials." }];
+        out = await withAnthropicBackup(key, k => claudeTool(k, model, [{ role: "user", content: again }], add));
+      }
       if (paid) await settle(paid.ledger, claudeCostUSD(model, usage));
       if (!out?.building || !Array.isArray(out.building.walls)) throw Object.assign(new Error("Claude didn't return a plan. Try again with a clearer photo or description."), { status: 502 });
       Object.assign(job, { status: "success", result: { building: out.building, summary: String(out.summary || "").slice(0, 600), assumptions: (Array.isArray(out.assumptions) ? out.assumptions : []).slice(0, 8).map(s => String(s).slice(0, 300)) } });
