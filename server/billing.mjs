@@ -30,6 +30,18 @@ export async function withAnthropicBackup(key, run) {
     return run(platform.anthropicBackup);
   }
 }
+// On start-up, log whether each Anthropic key works (never the key itself).
+if (process.env.NODE_ENV !== "test") setTimeout(async () => {
+  const base = process.env.ANTHROPIC_BASE_URL || "https://api.anthropic.com";
+  for (const [name, key] of [["main", envKey("ANTHROPIC_API_KEY")], ["backup", envKey("ANTHROPIC_API_KEY_BACKUP")]]) {
+    if (!key) { console.log(`anthropic ${name} key: not set`); continue; }
+    try {
+      const r = await fetch(`${base}/v1/models?limit=1`, { headers: { "x-api-key": key, "anthropic-version": "2023-06-01" } });
+      const b = await r.json().catch(() => ({}));
+      console.log(`anthropic ${name} key (…${key.slice(-4)}): ${r.ok ? "OK" : `FAILED ${r.status} ${b?.error?.message || ""}`}`);
+    } catch (e) { console.log(`anthropic ${name} key: check failed (${e.message})`); }
+  }
+}, 3000).unref();
 const DODO_KEY = envKey("DODO_API_KEY");
 const DODO_WEBHOOK = envKey("DODO_WEBHOOK_SECRET");
 const DODO_BASE = process.env.DODO_MODE === "live" ? "https://live.dodopayments.com" : "https://test.dodopayments.com";
