@@ -70,7 +70,7 @@ function primSvg(p: Prim, P: (p: Pt) => Pt, k: number, sel?: string | null): str
     case 'poly': {
       const pts = p.pts.map(P).map(q => q.join(',')).join(' ')
       const selected = sel && p.ref === sel
-      const fill = selected ? (p.layer === 'ROOMS' ? '#ffe7b8' : '#e08a1e') : p.fill ?? 'none'
+      const fill = selected ? (p.layer === 'ROOMS' ? '#dce6ff' : '#2347c6') : p.fill ?? 'none'
       const stroke = p.layer.startsWith('WALLS') ? 'none' : p.stroke ?? (p.layer === 'ROOMS' ? 'none' : '#3a3f47')
       return `<polygon points="${pts}" fill="${fill}" stroke="${stroke}" stroke-width="${p.w ?? 0.13}"${p.dash ? ' stroke-dasharray="1.2 0.8"' : ''}${ref}/>`
     }
@@ -123,7 +123,7 @@ function titleBlock(b: Building, title: string, scale: number, opts: SheetOpts) 
   const noteText = notes.map((t, i) => `<text x="${x + 4}" y="${y + 120 + i * 4.2}" font-size="2.1" fill="#4a505a">${esc(`• ${t.length > 52 ? t.slice(0, 50) + '…' : t}`)}</text>`).join('')
   return `<g>
 <rect x="${x}" y="${y}" width="${TB}" height="${h}" fill="#ffffff" stroke="#1d2027" stroke-width="0.5"/>
-<g transform="translate(${x + 4} ${y + 5})"><rect width="10" height="10" rx="2.5" fill="#161C2B"/><path d="M2.4 3.6 L5 2.2 L7.6 3.6 M2.4 3.6 V6.4 L5 7.8 L7.6 6.4 V3.6 M2.4 3.6 L5 5 L7.6 3.6 M5 5 V7.8" fill="none" stroke="#F4EFE6" stroke-width="0.45" stroke-linejoin="round"/><path d="M2.4 3.6 L5 2.2 L7.6 3.6" fill="none" stroke="#C9A35E" stroke-width="0.6" stroke-linejoin="round"/><text x="13" y="7.3" font-size="5" font-weight="700" fill="#0E1119">Sketch<tspan fill="#B98A45">eaze</tspan></text></g>
+<g transform="translate(${x + 4} ${y + 5})"><rect width="10" height="10" rx="2.5" fill="#2347C6"/><path d="M2.4 3.6 L5 2.2 L7.6 3.6 M2.4 3.6 V6.4 L5 7.8 L7.6 6.4 V3.6 M2.4 3.6 L5 5 L7.6 3.6 M5 5 V7.8" fill="none" stroke="#F3F6FB" stroke-width="0.45" stroke-linejoin="round"/><path d="M2.4 3.6 L5 2.2 L7.6 3.6" fill="none" stroke="#FF7A59" stroke-width="0.6" stroke-linejoin="round"/><text x="13" y="7.3" font-size="5" font-weight="700" fill="#0B1730">Sketch<tspan fill="#C2461F">eaze</tspan></text></g>
 ${row(y + 20, 'Project', trim(b.name, 26), 4)}
 ${row(y + 35, 'Drawing', trim(title, 30))}
 ${row(y + 50, 'Scale', `1:${scale} @ A3`)}

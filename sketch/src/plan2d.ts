@@ -15,7 +15,7 @@ const add = (p: Pt, q: Pt, s = 1): Pt => [p[0] + q[0] * s, p[1] + q[1] * s]
 const round3 = (n: number) => Math.round(n * 1000) / 1000
 const deg = (v: Pt) => Math.atan2(v[1], v[0]) * 180 / Math.PI
 
-export const ROOM_TINTS = ['#f3efe7', '#eef3f1', '#f1eff5', '#f4f0ea', '#eef1f5', '#f5f1ee']
+export const ROOM_TINTS = ['#eef2fa', '#eef5f2', '#f2f0f8', '#f6f3ee', '#ecf4f8', '#f6f1f3']
 
 /** Gaps in a wall, sorted by position along it: [start, end] in metres from a. */
 export function gaps(b: Building, w: Wall) {
