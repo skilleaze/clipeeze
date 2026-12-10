@@ -40,7 +40,7 @@ async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
   return body as T
 }
 
-export interface Me { enabled: boolean; signedIn?: boolean; balance?: number; isAdmin?: boolean; payments?: boolean; plan?: { active: boolean; price: number; required: boolean } }
+export interface Me { enabled: boolean; signedIn?: boolean; balance?: number; isAdmin?: boolean; payments?: boolean; plan?: { active: boolean; price: number; required: boolean; complimentary?: boolean } }
 export const getMe = () => call<Me>('/api/billing/me')
 export const credits = (balanceMicro?: number) => Math.floor((balanceMicro ?? 0) / 1000)
 export async function startMembership() { const { url } = await call<{ url: string }>('/api/billing/plan', { method: 'POST', body: JSON.stringify({ from: 'sketch' }) }); window.location.href = url }

@@ -171,3 +171,68 @@ begin
 end $$;
 
 revoke all on function private.ok(text), private.on_new_user() from public, anon, authenticated;
+
+
+-- Complimentary accounts: membership always active, generations free (logged at real cost, charged 0).
+alter table public.profiles add column if not exists complimentary boolean not null default false;
+
+create or replace function public.cz_charge(p_secret text, p_uid uuid, p_cost bigint, p_ref text, p_note text)
+ returns json language plpgsql security definer set search_path to '' as $function$
+declare m int; f numeric; price bigint; bal bigint; lid bigint; comp boolean;
+begin
+  perform private.ok(p_secret);
+  if p_cost < 0 then raise exception 'bad cost'; end if;
+  select coalesce(p.markup, s.default_markup), s.fee_pct, p.complimentary into m, f, comp from public.profiles p, public.settings s where p.user_id = p_uid and s.id = 1;
+  if m is null then raise exception 'no profile'; end if;
+  if comp then
+    select balance into bal from public.profiles where user_id = p_uid;
+    insert into public.ledger(user_id, kind, amount, cost, markup, ref, note) values (p_uid, 'charge', 0, p_cost, m, p_ref, left('Complimentary: ' || coalesce(p_note, ''), 200)) returning id into lid;
+    return json_build_object('ok', true, 'price', 0, 'balance', bal, 'ledger', lid, 'markup', m, 'complimentary', true);
+  end if;
+  price := ceil(p_cost * (100 + m) / 100.0 * (100 + f) / 100.0 * private.offer_factor());
+  update public.profiles set balance = balance - price where user_id = p_uid and balance >= price returning balance into bal;
+  if bal is null then
+    return json_build_object('ok', false, 'price', price, 'balance', (select balance from public.profiles where user_id = p_uid));
+  end if;
+  insert into public.ledger(user_id, kind, amount, cost, markup, ref, note) values (p_uid, 'charge', -price, p_cost, m, p_ref, p_note) returning id into lid;
+  return json_build_object('ok', true, 'price', price, 'balance', bal, 'ledger', lid, 'markup', m);
+end $function$;
+
+create or replace function public.cz_me(p_secret text, p_uid uuid)
+ returns json language plpgsql security definer set search_path to '' as $function$
+declare p public.profiles; s public.settings;
+begin
+  perform private.ok(p_secret);
+  insert into public.profiles(user_id, email) select id, email from auth.users where id = p_uid on conflict do nothing;
+  select * into p from public.profiles where user_id = p_uid;
+  select * into s from public.settings where id = 1;
+  return json_build_object('balance', p.balance, 'markup', coalesce(p.markup, s.default_markup), 'fee', s.fee_pct, 'email', p.email,
+    'auto_on', p.auto_on and p.dodo_sub_id is not null, 'auto_amount_cents', p.auto_amount_cents, 'sub', p.dodo_sub_id, 'auto_last_at', p.auto_last_at,
+    'plan_active', p.complimentary or coalesce(p.plan_until > now(), false), 'plan_until', p.plan_until, 'plan_sub', p.plan_sub_id, 'plan_cancelled', p.plan_cancelled,
+    'plan_price_cents', s.plan_price_cents, 'plan_bonus_pct', s.plan_bonus_pct, 'plan_required', s.plan_required, 'complimentary', p.complimentary);
+end $function$;
+
+create or replace function public.cz_admin_overview(p_secret text)
+ returns json language plpgsql security definer set search_path to '' as $function$
+begin
+  perform private.ok(p_secret);
+  return json_build_object(
+    'settings', (select row_to_json(s) from public.settings s where id = 1),
+    'members', (select count(*) from public.profiles where plan_until > now() or complimentary),
+    'users', coalesce((select json_agg(u order by u.created_at desc) from (
+      select p.user_id, p.email, p.markup, p.balance, p.created_at, (p.complimentary or coalesce(p.plan_until > now(), false)) as member, p.plan_until, p.complimentary,
+        coalesce((select -sum(amount) from public.ledger l where l.user_id = p.user_id and l.kind in ('charge','settle','refund')), 0) as spent,
+        coalesce((select sum(cost) from public.ledger l where l.user_id = p.user_id and l.kind = 'charge'), 0) as cost,
+        coalesce((select sum(amount) from public.ledger l where l.user_id = p.user_id and l.kind = 'topup'), 0) as topped_up
+      from public.profiles p) u), '[]'::json),
+    'recent', coalesce((select json_agg(r) from (select l.*, p.email from public.ledger l left join public.profiles p using (user_id) order by l.id desc limit 60) r), '[]'::json)
+  );
+end $function$;
+
+create or replace function public.cz_admin_complimentary(p_secret text, p_uid uuid, p_on boolean)
+ returns void language plpgsql security definer set search_path to '' as $function$
+begin
+  perform private.ok(p_secret);
+  insert into public.profiles(user_id, email) select id, email from auth.users where id = p_uid on conflict do nothing;
+  update public.profiles set complimentary = p_on where user_id = p_uid;
+end $function$;

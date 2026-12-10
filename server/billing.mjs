@@ -292,7 +292,7 @@ export function billingRoutes(limit) {
       res.json({ enabled: true, signedIn: true, balance: me.balance, markup: me.markup, fee: Number(me.fee) || 0, isAdmin: isAdmin(user), payments: !!DODO_KEY,
         autoOn: !!me.auto_on, autoAmount: (me.auto_amount_cents || 1000) / 100,
         plan: { active: !!me.plan_active, until: me.plan_until, cancelled: !!me.plan_cancelled, price: (me.plan_price_cents || 2000) / 100,
-          bonus: me.plan_bonus_pct || 0, required: me.plan_required !== false } });
+          bonus: me.plan_bonus_pct || 0, required: me.plan_required !== false, complimentary: !!me.complimentary } });
     } catch (e) { console.error(e.message); res.status(502).json({ error: "Couldn't load your balance." }); }
   });
 
@@ -420,6 +420,13 @@ export function billingRoutes(limit) {
     const price = Number(req.body?.price), bonus = Number(req.body?.bonus), required = req.body?.required !== false;
     if (!Number.isFinite(price) || price < 1 || price > 1000 || !Number.isInteger(bonus) || bonus < 0 || bonus > 100) return res.status(400).json({ error: "Check the plan." });
     try { await rpc("cz_admin_plan", { p_price_cents: Math.round(price * 100), p_bonus_pct: bonus, p_required: required }); res.json({ ok: true }); }
+    catch (e) { console.error(e.message); res.status(502).json({ error: "Couldn't save." }); }
+  });
+  // Complimentary: membership free for life and generations charged at zero (still logged at real cost).
+  r.post("/admin/complimentary", limit(30, 60_000), admin, async (req, res) => {
+    const uid = req.body?.uid, on = req.body?.on !== false;
+    if (typeof uid !== "string" || !/^[0-9a-f-]{36}$/i.test(uid)) return res.status(400).json({ error: "Check the user." });
+    try { await rpc("cz_admin_complimentary", { p_uid: uid, p_on: on }); res.json({ ok: true }); }
     catch (e) { console.error(e.message); res.status(502).json({ error: "Couldn't save." }); }
   });
   r.post("/admin/markup", limit(60, 60_000), admin, async (req, res) => {

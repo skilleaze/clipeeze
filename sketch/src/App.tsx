@@ -47,7 +47,7 @@ export default function App() {
     <header className="top">
       <button className="link" onClick={() => { setOpen(null); setProjects(listProjects()) }}><Logo /></button>
       <div className="grow" />
-      {billing && user && me?.signedIn && <button className="pill credits" onClick={() => setCreditsOpen(true)} title="Credits are shared with your Clipeazy account">{credits(me.balance).toLocaleString('en-US')} credits</button>}
+      {billing && user && me?.signedIn && <button className="pill credits" onClick={() => setCreditsOpen(true)} title="Credits are shared with your Clipeazy account">{me.plan?.complimentary ? 'Complimentary plan' : `${credits(me.balance).toLocaleString('en-US')} credits`}</button>}
       {signInReady() && (user
         ? <button className="ghost" onClick={() => signOut()} title={user.email}>{user.email?.split('@')[0]} · Sign out</button>
         : <button className="primary sm" onClick={() => signIn().catch(e => setToast(e.message))}>Sign in with Google</button>)}
@@ -146,9 +146,11 @@ function CreditsModal({ me, onClose, onError, signedIn }: { me: Me | null; onClo
         <h3>Credits</h3>
         {!signedIn ? <><p>Sign in with Google to draw with Sketcheaze.</p><button className="primary" onClick={() => go(signIn)}>Sign in with Google</button></>
           : <>
-            <p className="big">{credits(me?.balance).toLocaleString('en-US')} <small>credits</small></p>
+            {me?.plan?.complimentary
+              ? <><p className="big">Complimentary <small>plan</small></p><p className="fine">Free for life: drawing, edits, renders and videos cost you nothing.</p></>
+              : <p className="big">{credits(me?.balance).toLocaleString('en-US')} <small>credits</small></p>}
             <p className="fine">One balance for Sketcheaze and Clipeazy. Drawing and edits use credits; viewing, walking and downloads are free.</p>
-            {needPlan
+            {me?.plan?.complimentary ? null : needPlan
               ? <><p>Start your membership (${me?.plan?.price ?? 20} a month, paid back to you as credits) to begin.</p><button className="primary" disabled={busy || !me?.payments} onClick={() => go(startMembership)}>Become a member</button></>
               : <div className="amounts">{[10, 25, 50, 100].map(a => <button key={a} className="ghost" disabled={busy || !me?.payments} onClick={() => go(() => buyCredits(a))}>${a}</button>)}</div>}
             {!me?.payments && <p className="fine">Payments are not switched on yet.</p>}
