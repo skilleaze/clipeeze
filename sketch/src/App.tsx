@@ -47,9 +47,9 @@ export default function App() {
     <header className="top">
       <button className="link" onClick={() => { setOpen(null); setProjects(listProjects()) }}><Logo /></button>
       <div className="grow" />
-      {billing && user && me?.signedIn && <button className="pill credits" onClick={() => setCreditsOpen(true)} title="Credits are shared with your Clipeazy account">{me.plan?.complimentary ? 'Complimentary plan' : `${credits(me.balance).toLocaleString('en-US')} credits`}</button>}
+      {billing && user && me?.signedIn && <button className="pill credits" onClick={() => setCreditsOpen(true)} title="Credits are shared with your Clipeazy account">{me.plan?.complimentary ? <>Complimentary<span className="wide-only"> plan</span></> : <>{credits(me.balance).toLocaleString('en-US')}<span className="wide-only"> credits</span></>}</button>}
       {signInReady() && (user
-        ? <button className="ghost" onClick={() => signOut()} title={user.email}>{user.email?.split('@')[0]} · Sign out</button>
+        ? <button className="ghost who" onClick={() => signOut()} title={user.email}><span className="wide-only">{user.email?.split('@')[0]} · </span>Sign out</button>
         : <button className="primary sm" onClick={() => signIn().catch(e => setToast(e.message))}>Sign in with Google</button>)}
     </header>
   )
@@ -102,7 +102,7 @@ function Home({ projects, onCreate, onSample, onOpen, onDelete, onError }: {
           <div className="or"><span>or describe it</span></div>
           <form className="describe" onSubmit={e => { e.preventDefault(); if (text.trim()) onCreate({ prompt: text.trim() }, 'New project') }}>
             <textarea value={text} onChange={e => setText(e.target.value)} rows={3} placeholder="e.g. A modern 4-bedroom villa on a 20 × 30 m plot with a majlis, maid room, double garage and a pool" />
-            <div className="row"><button type="button" className="ghost" onClick={onSample}>Try the sample villa</button><div className="grow" /><button className="primary" disabled={!text.trim()}>Create plan</button></div>
+            <div className="row cta"><button type="button" className="ghost" onClick={onSample}>Try the sample villa</button><div className="grow" /><button className="primary" disabled={!text.trim()}>Create plan</button></div>
           </form>
         </div>
       </section>

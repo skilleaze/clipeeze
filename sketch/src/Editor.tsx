@@ -39,6 +39,7 @@ export default function Editor({ initial, start, onSaved, onNeed, onCharged }: {
   const [roof, setRoof] = useState(true)
   const [furniture, setFurniture] = useState(true)
   const [menu, setMenu] = useState(false)
+  const [sheet, setSheet] = useState(!initial.building)
   const [note, setNote] = useState('')
   const view3d = useRef<View3DHandle>(null)
   const chat = useRef<HTMLDivElement>(null)
@@ -48,6 +49,16 @@ export default function Editor({ initial, start, onSaved, onNeed, onCharged }: {
 
   // Save whenever the project changes.
   useEffect(() => { if (p.building || p.messages.length) { saveProject(p); onSaved() } }, [p]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!menu) return
+    const close = (e: PointerEvent) => { if (!(e.target as Element).closest?.('.dl')) setMenu(false) }
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setMenu(false) }
+    document.addEventListener('pointerdown', close); document.addEventListener('keydown', esc)
+    return () => { document.removeEventListener('pointerdown', close); document.removeEventListener('keydown', esc) }
+  }, [menu])
+  const msgCount = p.messages.length
+  const seen = useRef(msgCount)
+  useEffect(() => { if (msgCount <= seen.current) return; seen.current = msgCount; if ( window.matchMedia('(max-width: 900px)').matches && p.messages[msgCount - 1]?.role !== 'user') setSheet(true) }, [msgCount]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { chat.current?.scrollTo({ top: chat.current.scrollHeight, behavior: 'smooth' }) }, [p.messages.length, busy !== null])
   useEffect(() => { if (b && !b.levels.some(l => l.id === level)) setLevel(b.levels[0].id) }, [b, level])
   useEffect(() => { if (note) { const t = setTimeout(() => setNote(''), 3500); return () => clearTimeout(t) } }, [note])
@@ -158,7 +169,13 @@ export default function Editor({ initial, start, onSaved, onNeed, onCharged }: {
 
   return (
     <div className="editor">
-      <aside className="side">
+      <aside className={sheet ? 'side open' : 'side'}>
+        <button className="handle" onClick={() => setSheet(o => !o)} aria-expanded={sheet}>
+          <i />
+          <span>{busy !== null ? <><span className="dots"><i /><i /><i /></span> {b ? 'Updating the design' : 'Drawing your plan'}… {busy > 0 ? `${busy}s` : ''}</> : <><b>Chat</b> · {p.messages.length ? `${p.messages.length} message${p.messages.length > 1 ? 's' : ''}` : 'ask for a plan or a change'}</>}</span>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2"><path d="m6 15 6-6 6 6" /></svg>
+        </button>
+        <div className="convo">
         <div className="proj">
           <input className="name" value={p.name} onChange={e => { const name = e.target.value.slice(0, 60); setP(x => ({ ...x, name, building: x.building ? { ...x.building, name } : x.building, updatedAt: Date.now() })) }} aria-label="Project name" />
         </div>
@@ -185,7 +202,8 @@ export default function Editor({ initial, start, onSaved, onNeed, onCharged }: {
             </div>
           )}
         </div>
-        {b && busy === null && <div className="chips">{SUGGESTIONS.slice(0, 4).map(s => <button key={s} onClick={() => setText(s)}>{s}</button>)}</div>}
+        {b && busy === null && <div className="chips">{SUGGESTIONS.slice(0, 4).map(s => <button key={s} onClick={() => { setText(s); setSheet(false) }}>{s}</button>)}</div>}
+        </div>
         <div className="composer">
           {atts.length > 0 && <div className="atts">{atts.map(a => (
             <span key={a.id} className="att"><img src={a.data} alt="" /><em>{a.role === 'sketch' ? 'Sketch' : a.role === 'frame' ? 'Video' : 'Reference'}</em><button onClick={() => setAtts(x => x.filter(y => y.id !== a.id))}>×</button></span>
@@ -212,6 +230,7 @@ export default function Editor({ initial, start, onSaved, onNeed, onCharged }: {
             <button className={tab === '3d' ? 'on' : ''} onClick={() => setTab('3d')}>3D</button>
             <button className={tab === 'render' ? 'on' : ''} onClick={() => b && setTab('render')} disabled={!b}>Renders</button>
           </div>
+          <div className="tools">
           {b && sortedLevels.length > 1 && tab === 'plan' && <div className="seg levels">{sortedLevels.map(l => <button key={l.id} className={l.id === level ? 'on' : ''} onClick={() => setLevel(l.id)}>{l.name}</button>)}</div>}
           {b && sortedLevels.length > 1 && tab === '3d' && <div className="seg levels" title="Show the building up to this floor">
             <button className={cut === 'all' ? 'on' : ''} onClick={() => setCut('all')}>All floors</button>
@@ -224,13 +243,16 @@ export default function Editor({ initial, start, onSaved, onNeed, onCharged }: {
             <button className="ghost sm" onClick={renderThisView} title="Make a photoreal render from exactly this camera">Render this view</button>
           </>}
           {b && tab === 'plan' && <label className="tog"><input type="checkbox" checked={furniture} onChange={e => setFurniture(e.target.checked)} /> Furniture</label>}
+          </div>
           <div className="grow" />
           {b && <>
             <button className="ghost sm" onClick={undo} disabled={!p.versions.length} title="Undo">↶</button>
             <button className="ghost sm" onClick={redoIt} disabled={!redo.length} title="Redo">↷</button>
             <div className="dl">
-              <button className="primary sm" onClick={() => setMenu(m => !m)}>Download</button>
-              {menu && <div className="menu" onMouseLeave={() => setMenu(false)}>
+              <button className="primary sm dlbtn" onClick={() => setMenu(m => !m)} aria-label="Download"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2"><path d="M12 4v11M7 10l5 5 5-5M5 20h14" /></svg><span className="wide-only">Download</span></button>
+              {menu && <div className="menu-back" onClick={() => setMenu(false)} />}
+              {menu && <div className="menu">
+                <p className="menu-title">Download</p>
                 <button onClick={() => exportAs('pdf')}><b>PDF drawings</b><span>All floors, A3, to print or send</span></button>
                 <button onClick={() => exportAs('dxf')}><b>DXF for AutoCAD</b><span>Plans with layers, in metres</span></button>
                 <button onClick={() => exportAs('dae')}><b>SketchUp (.dae)</b><span>In SketchUp: File → Import</span></button>
@@ -273,6 +295,7 @@ export default function Editor({ initial, start, onSaved, onNeed, onCharged }: {
             </div>
           )}
           {b && tab === 'plan' && !sel && <div className="tip">Click a wall to change its length · click a room to rename it</div>}
+          {sheet && <div className="sheet-back" onClick={() => setSheet(false)} />}
         </div>
       </section>
       {note && <div className="toast" onClick={() => setNote('')}>{note}</div>}
