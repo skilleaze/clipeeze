@@ -14,6 +14,7 @@ export async function loadConfig(): Promise<Config> {
   return config
 }
 export const signInReady = () => !!sb
+export const supabase = () => sb
 export async function currentUser(): Promise<User | null> { if (!sb) return null; const { data } = await sb.auth.getSession(); return data.session?.user ?? null }
 export function onAuth(cb: (u: User | null) => void) { if (!sb) return () => {}; const { data } = sb.auth.onAuthStateChange((_e, s) => cb(s?.user ?? null)); return () => data.subscription.unsubscribe() }
 export async function signIn() {

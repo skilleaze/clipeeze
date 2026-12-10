@@ -6,6 +6,7 @@ import type { Project, ProjectMeta } from './store'
 import { deleteProject, listProjects, loadProject, newId, saveProject } from './store'
 import { SAMPLE_VILLA } from './sample'
 import Editor from './Editor'
+import { syncProjects } from './cloud'
 import type { Start } from './Editor'
 
 export function Logo() {
@@ -20,6 +21,17 @@ export default function App() {
   const [open, setOpen] = useState<{ project: Project; start?: Start } | null>(null)
   const [creditsOpen, setCreditsOpen] = useState(false)
   const [toast, setToast] = useState('')
+  const [synced, setSynced] = useState<boolean | null>(null)
+  const syncing = useRef('')
+  useEffect(() => {
+    const id = user?.id ?? ''
+    if (syncing.current === id && id) return
+    syncing.current = id
+    syncProjects(user?.id ?? null).then(r => {
+      setSynced(r ? true : user ? false : null)
+      if (r) setProjects(listProjects())
+    })
+  }, [user])
 
   const refreshMe = () => getMe().then(setMe).catch(() => {})
   useEffect(() => {
@@ -61,9 +73,9 @@ export default function App() {
         ? <Editor key={open.project.id} initial={open.project} start={open.start} onSaved={() => setProjects(listProjects())}
             onNeed={() => { setCreditsOpen(true); refreshMe() }}
             onCharged={refreshMe} />
-        : <Home projects={projects} onCreate={create} onSample={sample}
+        : <Home projects={projects} signedIn={!!user} canSignIn={signInReady()} synced={synced} onSignIn={() => signIn().catch(e => setToast(e.message))} onCreate={create} onSample={sample}
             onOpen={id => { const p = loadProject(id); if (p) openProject(p); else setToast("This project couldn't be opened.") }}
-            onDelete={id => { if (confirm('Delete this project from this browser? This cannot be undone.')) { deleteProject(id); setProjects(listProjects()) } }}
+            onDelete={id => { if (confirm(user ? 'Delete this project from your account and every device? This cannot be undone.' : 'Delete this project from this browser? This cannot be undone.')) { deleteProject(id); setProjects(listProjects()) } }}
             onError={setToast} />}
       {creditsOpen && <CreditsModal me={me} onClose={() => setCreditsOpen(false)} onError={setToast} signedIn={!!user} />}
       {toast && <div className="toast" onClick={() => setToast('')}>{toast}</div>}
@@ -71,8 +83,8 @@ export default function App() {
   )
 }
 
-function Home({ projects, onCreate, onSample, onOpen, onDelete, onError }: {
-  projects: ProjectMeta[]; onCreate: (s?: Start, name?: string) => void; onSample: () => void; onOpen: (id: string) => void; onDelete: (id: string) => void; onError: (m: string) => void
+function Home({ projects, signedIn, canSignIn, synced, onSignIn, onCreate, onSample, onOpen, onDelete, onError }: {
+  projects: ProjectMeta[]; signedIn: boolean; canSignIn: boolean; synced: boolean | null; onSignIn: () => void; onCreate: (s?: Start, name?: string) => void; onSample: () => void; onOpen: (id: string) => void; onDelete: (id: string) => void; onError: (m: string) => void
 }) {
   const [text, setText] = useState('')
   const [drag, setDrag] = useState(false)
@@ -82,8 +94,14 @@ function Home({ projects, onCreate, onSample, onOpen, onDelete, onError }: {
     if (!f.type.startsWith('image/')) return onError('Upload a photo or scan of your sketch (JPG, PNG or WEBP).')
     try { const img = await fileToImage(f, 2000); onCreate({ sketch: img, prompt: text }, f.name.replace(/\.[^.]+$/, '').slice(0, 40) || 'New project') } catch (e) { onError((e as Error).message) }
   }
+  const oldHost = /(^|\.)clipeazy\.com$/.test(location.hostname)
   return (
     <main className="home">
+      {oldHost && <div className="moved">
+        <b>Sketcheaze has a new address: sketch.liveeze.com</b>
+        <span>{signedIn ? (synced ? 'Your projects from this page are saved to your account, so they open there too.' : 'Saving your projects to your account…') : 'Sign in here once to move your projects with you.'}</span>
+        {signedIn ? <a className="primary sm" href="https://sketch.liveeze.com/">Open the new address</a> : canSignIn && <button className="primary sm" onClick={onSignIn}>Sign in to move projects</button>}
+      </div>}
       <section className="hero">
         <div className="hero-copy">
           <span className="eyebrow">✦ For architects, engineers and home owners</span>
@@ -128,7 +146,7 @@ function Home({ projects, onCreate, onSample, onOpen, onDelete, onError }: {
               </div>
             ))}
           </div>
-          <p className="fine">Projects are saved in this browser.</p>
+          <p className="fine">{signedIn ? (synced === false ? 'Could not reach your account just now. Projects are saved in this browser and will sync on your next visit.' : 'Projects are saved to your account and open on any device.') : <>Projects are saved in this browser. {canSignIn && <button className="link" onClick={onSignIn}>Sign in</button>} to keep them in your account and open them on any device.</>}</p>
         </section>
       )}
       <footer className="foot"><span>© {new Date().getFullYear()} Sketcheaze</span><span>Concept and design-development drawings. Have an engineer check them before construction.</span></footer>

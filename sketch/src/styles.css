@@ -330,3 +330,7 @@ button:disabled { opacity: .45; cursor: not-allowed; }
   .bar > .ghost.sm { padding: 6px 10px; }
   .dlbtn { padding: 8px 12px; }
 }
+.moved { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin: 0 0 18px; padding: 14px 16px; border-radius: 16px; background: rgba(35,71,198,.08); border: 1px solid rgba(35,71,198,.22); font-size: 14px; }
+.moved b { flex-basis: 100%; font-family: var(--display); }
+.moved span { flex: 1; min-width: 220px; color: var(--ink2); }
+.moved a { text-decoration: none; }

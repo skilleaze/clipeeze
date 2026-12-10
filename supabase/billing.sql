@@ -236,3 +236,23 @@ begin
   insert into public.profiles(user_id, email) select id, email from auth.users where id = p_uid on conflict do nothing;
   update public.profiles set complimentary = p_on where user_id = p_uid;
 end $function$;
+
+-- Sketcheaze projects, kept per user so they open on every device and address.
+create table if not exists public.sketch_projects (
+  user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  id text not null check (length(id) between 4 and 40),
+  name text not null default '',
+  thumb text,
+  rooms int not null default 0,
+  data jsonb,
+  updated_at bigint not null,
+  deleted boolean not null default false,
+  primary key (user_id, id)
+);
+alter table public.sketch_projects enable row level security;
+create policy "own sketch projects: read" on public.sketch_projects for select to authenticated using (user_id = (select auth.uid()));
+create policy "own sketch projects: add" on public.sketch_projects for insert to authenticated with check (user_id = (select auth.uid()));
+create policy "own sketch projects: change" on public.sketch_projects for update to authenticated using (user_id = (select auth.uid())) with check (user_id = (select auth.uid()));
+create policy "own sketch projects: remove" on public.sketch_projects for delete to authenticated using (user_id = (select auth.uid()));
+revoke all on public.sketch_projects from anon;
+grant select, insert, update, delete on public.sketch_projects to authenticated;
