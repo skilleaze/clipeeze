@@ -8,7 +8,7 @@ import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { billingOn, platform, charge, refund, pending, userOf } from "./billing.mjs";
-import { publicVoices as voices, myVoices, canUseVoice, speak, audioReady } from "./audio.mjs";
+import { publicVoices as voices, myVoices, canUseVoice, speak, audioReady, cloneVoice } from "./audio.mjs";
 
 const run = promisify(execFile);
 const PUBLIC_URL = (process.env.PUBLIC_URL || "https://clipeeze-production.up.railway.app").replace(/\/+$/, "");
@@ -100,6 +100,26 @@ export function avatarRoutes({ limit, runware, friendlyError }) {
       videos.set(id, { file, duration: meta.duration, at: Date.now(), owner: user.id });
       res.json({ id, duration: meta.duration });
     } catch { fsp.unlink(file).catch(() => {}); res.status(400).json({ error: "Couldn't read that video. Try an MP4 or MOV." }); }
+  });
+
+  // Clone the voice of the person in an uploaded video (the speech in its first minute).
+  r.post("/voice-from-video", limit(6, 60_000), express.json({ limit: "16kb" }), async (req, res) => {
+    const user = await userOf(req);
+    if (!user) return res.status(401).json({ error: "Please sign in with Google to create.", code: "signin" });
+    if (!audioReady()) return res.status(503).json({ error: "Voices aren't available yet." });
+    if (req.body?.consent !== true) return res.status(400).json({ error: "Please confirm this is your voice or you have permission to use it." });
+    const v = videos.get(String(req.body?.videoId || ""));
+    if (!v || (v.owner && v.owner !== user.id)) return res.status(400).json({ error: "That video upload expired. Upload it again." });
+    const name = String(req.body?.name || "My voice").trim().slice(0, 40) || "My voice";
+    const mp3 = path.join(DIR, `voice-${randomUUID()}.mp3`);
+    try {
+      await run("ffmpeg", ["-y", "-v", "error", "-i", v.file, "-t", "60", "-vn", "-ac", "1", "-ar", "44100", "-b:a", "128k", mp3]);
+      const out = await cloneVoice(user, name, await fsp.readFile(mp3), "audio/mpeg");
+      res.json({ voiceId: out.voiceId, sample: `data:audio/mpeg;base64,${out.buf.toString("base64")}` });
+    } catch (e) {
+      console.error("voice-from-video:", e.message);
+      res.status(e.status || 502).json({ error: e.status ? e.message : "Couldn't learn the voice from that video. Use a clip with clear speech and no music." });
+    } finally { fsp.unlink(mp3).catch(() => {}); }
   });
 
   r.get("/audio/:id", (req, res) => {

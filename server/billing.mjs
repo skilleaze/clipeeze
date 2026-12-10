@@ -39,7 +39,25 @@ export async function rpc(fn, args) {
   return body;
 }
 
+// Partner apps (Posteeze) call the studio server-to-server with a private key.
+// They pay with their own credits, so nothing is taken from a Clipeazy wallet.
+// PARTNER_KEYS="posteeze:<secret>,other:<secret>"
+const PARTNERS = (process.env.PARTNER_KEYS || "").split(",").map(s => s.trim()).filter(Boolean)
+  .map(s => { const i = s.indexOf(":"); return { name: s.slice(0, i), key: s.slice(i + 1) }; }).filter(p => p.name && p.key.length >= 24);
+export function partnerOf(req) {
+  const got = req.get("x-partner-key") || "";
+  if (!got || !PARTNERS.length) return null;
+  const a = Buffer.from(got);
+  for (const p of PARTNERS) {
+    const b = Buffer.from(p.key);
+    if (a.length === b.length && timingSafeEqual(a, b)) return p.name;
+  }
+  return null;
+}
+
 export async function userOf(req) {
+  const partner = partnerOf(req);
+  if (partner) return { id: `partner-${partner}`, email: `${partner}@partner.clipeazy`, partner };
   const token = (req.get("authorization") || "").replace(/^Bearer\s+/i, "");
   if (!token || token.length > 4000 || !SB_URL) return null;
   const r = await fetch(`${SB_URL}/auth/v1/user`, { headers: { apikey: SB_KEY, Authorization: `Bearer ${token}` } });
@@ -81,6 +99,10 @@ const money = n => `${Math.ceil(n / 1000).toLocaleString("en-US")} credits`;
 export async function charge(req, res, costUSD, note) {
   const user = await userOf(req);
   if (!user) { res.status(401).json({ error: "Please sign in with Google to create.", code: "signin" }); return null; }
+  if (user.partner) {
+    console.log(JSON.stringify({ partnerUsage: user.partner, usd: Number.isFinite(costUSD) ? +costUSD.toFixed(4) : null, note: String(note).slice(0, 120), at: new Date().toISOString() }));
+    return { user, ledger: null, price: costUSD ?? 0, balance: null, partner: user.partner };
+  }
   if (costUSD == null || !Number.isFinite(costUSD)) { res.status(400).json({ error: "This option can't be priced right now. Try another setting or model." }); return null; }
   const out = await rpc("cz_charge", { p_uid: user.id, p_cost: Math.ceil(costUSD * MICRO), p_ref: null, p_note: String(note).slice(0, 200) });
   if (!out.ok) {
@@ -97,8 +119,8 @@ export async function charge(req, res, costUSD, note) {
   }).catch(() => {});
   return { user, ledger: out.ledger, price: out.price, balance: out.balance };
 }
-export const settle = (ledger, actualUSD) => rpc("cz_settle", { p_ledger: ledger, p_actual_cost: Math.ceil(actualUSD * MICRO) }).catch(e => console.error(e.message));
-export const refund = (ledger, note) => rpc("cz_refund", { p_ledger: ledger, p_note: note || null }).catch(e => console.error(e.message));
+export const settle = (ledger, actualUSD) => !ledger ? Promise.resolve() : rpc("cz_settle", { p_ledger: ledger, p_actual_cost: Math.ceil(actualUSD * MICRO) }).catch(e => console.error(e.message));
+export const refund = (ledger, note) => !ledger ? Promise.resolve() : rpc("cz_refund", { p_ledger: ledger, p_note: note || null }).catch(e => console.error(e.message));
 
 // Runware tasks finish later: remember which charge belongs to which task.
 export const pending = new Map(); // taskUUID -> { ledger, at }

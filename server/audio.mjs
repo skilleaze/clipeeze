@@ -57,9 +57,12 @@ const PUBLIC_IDS = new Set(VOICES.map(v => v.id));
 
 export const audioReady = () => !!platform.runware;
 export const publicVoices = async () => VOICES;
-export const myVoices = uid => uid && billingOn ? rpc("cz_voices", { p_uid: uid }).catch(() => []) : [];
+const isPartner = uid => typeof uid === "string" && uid.startsWith("partner-");
+export const myVoices = uid => uid && billingOn && !isPartner(uid) ? rpc("cz_voices", { p_uid: uid }).catch(() => []) : [];
 export async function canUseVoice(uid, id) {
   if (PUBLIC_IDS.has(id)) return true;
+  // Partner apps keep their own customers' cloned voices.
+  if (isPartner(uid)) return VOICE_ID.test(id || "");
   return !!uid && VOICE_ID.test(id || "") && (await rpc("cz_voice_owner", { p_voice: id }).catch(() => null)) === uid;
 }
 
@@ -104,6 +107,22 @@ async function run(task, timeoutMs = 120_000) {
     if (e.name === "AbortError") throw err(504, "That took too long. Try a shorter request.");
     throw e;
   } finally { clearTimeout(t); }
+}
+
+/** Clones a voice from a clear speech recording. Partner voices are kept by the partner, not saved here. */
+export async function cloneVoice(user, name, buf, type) {
+  await fsp.mkdir(DIR, { recursive: true });
+  const id = randomUUID();
+  const ext = type.includes("wav") ? "wav" : type.includes("mp4") || type.includes("m4a") ? "m4a" : type.includes("webm") ? "webm" : type.includes("ogg") ? "ogg" : "mp3";
+  const f = path.join(DIR, `${id}.${ext}`);
+  await fsp.writeFile(f, buf);
+  temp.set(id, { file: f, type, at: Date.now() });
+  try {
+    const out = await run({ model: MODELS.voiceFree, inputs: { audio: `${PUBLIC_URL}/api/audio/tmp/${id}.${ext}` }, speech: { text: `Hi, this is ${name}. This is my voice on Clipeazy.` } }, 180_000);
+    if (!out.voiceId || !VOICE_ID.test(out.voiceId)) throw err(502, "Couldn't save that voice. Try a clearer recording.");
+    if (!user.partner) await rpc("cz_voice_add", { p_uid: user.id, p_voice: out.voiceId, p_name: name, p_kind: "clone" });
+    return out;
+  } finally { temp.delete(id); fsp.unlink(f).catch(() => {}); }
 }
 
 /** Speak text in a voice (paid model, cost is tiny). Used by voiceovers and talking avatars. */
@@ -176,20 +195,11 @@ export function audioRoutes(limit) {
     if (!name) return res.status(400).json({ error: "Give the voice a name." });
     if (!file) return res.status(400).json({ error: "Record or upload a clear voice sample (MP3, WAV or M4A)." });
     if (file.buf.length > 20_000_000) return res.status(400).json({ error: "Keep the sample under 20 MB (about 1 minute is perfect)." });
-    if ((await myVoices(user.id)).length >= MAX_VOICES) return res.status(400).json({ error: `You can keep up to ${MAX_VOICES} voices. Delete one to add another.` });
-    await fsp.mkdir(DIR, { recursive: true });
-    const id = randomUUID();
-    const ext = file.type.includes("wav") ? "wav" : file.type.includes("mp4") || file.type.includes("m4a") ? "m4a" : file.type.includes("webm") ? "webm" : file.type.includes("ogg") ? "ogg" : "mp3";
-    const f = path.join(DIR, `${id}.${ext}`);
-    await fsp.writeFile(f, file.buf);
-    temp.set(id, { file: f, type: file.type, at: Date.now() });
+    if (!user.partner && (await myVoices(user.id)).length >= MAX_VOICES) return res.status(400).json({ error: `You can keep up to ${MAX_VOICES} voices. Delete one to add another.` });
     try {
-      const out = await run({ model: MODELS.voiceFree, inputs: { audio: `${PUBLIC_URL}/api/audio/tmp/${id}.${ext}` }, speech: { text: `Hi, this is ${name}. This is my voice on Clipeazy.` } }, 180_000);
-      if (!out.voiceId || !VOICE_ID.test(out.voiceId)) throw err(502, "Couldn't save that voice. Try a clearer recording.");
-      await rpc("cz_voice_add", { p_uid: user.id, p_voice: out.voiceId, p_name: name, p_kind: "clone" });
+      const out = await cloneVoice(user, name, file.buf, file.type);
       res.json({ id: out.voiceId, name, kind: "clone", sample: `data:audio/mpeg;base64,${out.buf.toString("base64")}` });
     } catch (e) { fail(res, e); }
-    finally { temp.delete(id); fsp.unlink(f).catch(() => {}); }
   });
 
   // Design a new voice from a description: makes a sample with Qwen VoiceDesign, then saves it
@@ -200,7 +210,7 @@ export function audioRoutes(limit) {
     const name = String(req.body?.name || "").trim().slice(0, 40);
     if (description.length < 15) return res.status(400).json({ error: "Describe the voice in a sentence (at least 15 letters)." });
     if (!name) return res.status(400).json({ error: "Give the voice a name." });
-    if ((await myVoices(user.id)).length >= MAX_VOICES) return res.status(400).json({ error: `You can keep up to ${MAX_VOICES} voices. Delete one to add another.` });
+    if (!user.partner && (await myVoices(user.id)).length >= MAX_VOICES) return res.status(400).json({ error: `You can keep up to ${MAX_VOICES} voices. Delete one to add another.` });
     const line = "Hello there! Thanks for listening. I can read your scripts, ads and stories in exactly this voice, clearly and naturally, every single time.";
     const paid = await charge(req, res, Math.max(0.002, line.length * PRICE.design), "Voice design"); if (!paid) return;
     let id;

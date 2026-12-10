@@ -56,3 +56,12 @@ from Runware's model schemas (`scripts/runware-contracts.json`, from the MIT-lic
 Open Higgsfield project, see `scripts/OPEN-HIGGSFIELD-LICENSE`) and Runware's published
 prices (`scripts/runware-pricing.json`). Edit the VIDEO / IMAGE lists and run `npm run catalog`.
 Every request is validated against the model's official schema before it is sent.
+
+## Partner apps (Posteeze)
+
+Set `PARTNER_KEYS="posteeze:<long random secret>"`. A request with the header
+`X-Partner-Key: <secret>` uses every studio API (generate, task, design, edit, audio,
+avatar) without a Clipeazy wallet: the partner charges its own customers. Each partner
+call is logged as a `partnerUsage` line with its provider cost. Partner calls skip the
+per-IP rate limits. `POST /api/avatar/voice-from-video {videoId, consent: true}` clones the
+voice of the person in an uploaded video.

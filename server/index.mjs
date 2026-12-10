@@ -14,7 +14,7 @@ import { editorRoutes } from "./editor.mjs";
 import { audioRoutes } from "./audio.mjs";
 import { renderAvailable } from "./render.mjs";
 import { avatarRoutes } from "./avatar.mjs";
-import { billingOn, billingRoutes, platform, charge, settle, refund, pending, estimateUSD, userOf } from "./billing.mjs";
+import { billingOn, billingRoutes, platform, charge, settle, refund, pending, estimateUSD, userOf, partnerOf } from "./billing.mjs";
 const PLATFORM = billingOn;
 
 const RUNWARE = "https://api.runware.ai/v1";
@@ -41,6 +41,7 @@ app.use((req, res, next) => {
 const buckets = new Map();
 function limit(max, windowMs) {
   return (req, res, next) => {
+    if (partnerOf(req)) return next();
     const key = `${req.ip}:${max}`;
     const now = Date.now();
     const b = buckets.get(key) ?? { n: 0, reset: now + windowMs };
