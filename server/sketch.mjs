@@ -2,6 +2,7 @@
 // and returns a complete building model through a forced tool call.
 // Charged through the shared Clipeazy wallet like every other studio feature.
 import express from "express";
+import { jsonrepair } from "jsonrepair";
 import { randomUUID } from "node:crypto";
 import { billingOn, platform, charge, settle, refund, claudeCostUSD, claudeHoldUSD, userOf, withAnthropicBackup } from "./billing.mjs";
 
@@ -84,12 +85,29 @@ function mergePatch(cur, patch) {
   const parse = v => { if (typeof v !== "string") return v; try { return JSON.parse(v); } catch { return v; } };
   const group = g => { g = parse(g); return g && typeof g === "object" ? g : {}; };
   const add = group(patch.add), upd = group(patch.update), rem = group(patch.remove);
+  // New elements must not reuse an existing id (e.g. a new floor called "L1"): give them fresh ids and fix references.
+  const remap = { levels: new Map(), walls: new Map() };
+  const taken = new Set(COLLECTIONS.flatMap(c => b[c].map(x => String(x.id))));
+  const fresh = prefix => { let i = 1; while (taken.has(`${prefix}${i}`)) i++; taken.add(`${prefix}${i}`); return `${prefix}${i}`; };
+  const prefixes = { levels: "L", walls: "W", openings: "O", rooms: "R", furniture: "F" };
+  for (const c of COLLECTIONS) {
+    add[c] = (parse(add[c]) || []).filter(a => a && typeof a === "object").map(a => {
+      const id = String(a.id ?? "");
+      if (id && !taken.has(id)) { taken.add(id); return a; }
+      const nid = fresh(prefixes[c]);
+      if (remap[c]) remap[c].set(id, nid);
+      return { ...a, id: nid };
+    });
+  }
+  const lv = v => remap.levels.get(v) ?? v, wl = v => remap.walls.get(v) ?? v;
+  for (const c of ["walls", "rooms", "furniture"]) add[c] = add[c].map(a => ({ ...a, level: lv(a.level) }));
+  add.openings = add.openings.map(a => ({ ...a, wall: wl(a.wall) }));
   for (const c of COLLECTIONS) {
     const gone = new Set((parse(rem[c]) || []).map(String));
     if (c === "levels" && gone.size) for (const k of ["walls", "rooms", "furniture"]) b[k] = b[k].filter(x => !gone.has(x.level));
     b[c] = b[c].filter(x => !gone.has(String(x.id)));
     for (const u of parse(upd[c]) || []) { const i = b[c].findIndex(x => x.id === u?.id); if (i >= 0) b[c][i] = { ...b[c][i], ...u }; }
-    for (const a of parse(add[c]) || []) { if (!a || typeof a !== "object") continue; const i = b[c].findIndex(x => x.id === a.id); if (i >= 0) b[c][i] = a; else b[c].push(a); }
+    for (const a of add[c]) b[c].push(a);
   }
   const walls = new Set(b.walls.map(w => w.id));
   b.openings = b.openings.filter(o => walls.has(o.wall));
@@ -169,6 +187,7 @@ async function claudeTool(key, model, messages, onUsage, tool = TOOLS.create) {
       throw Object.assign(new Error(msg ? `Claude: ${msg.slice(0, 300)}` : "Claude couldn't complete this request."), { status: 502 });
     }
     // Read the event stream and collect the tool input as it arrives.
+    const blocks = []; // one JSON string per tool call
     let json = "", text = "", usage = { input_tokens: 0, output_tokens: 0 }, stop = "", buf = "";
     const dec = new TextDecoder();
     for await (const chunk of r.body) {
@@ -180,7 +199,8 @@ async function claudeTool(key, model, messages, onUsage, tool = TOOLS.create) {
         if (!data) continue;
         let ev; try { ev = JSON.parse(data); } catch { continue; }
         if (ev.type === "message_start") usage.input_tokens = ev.message?.usage?.input_tokens || 0;
-        else if (ev.type === "content_block_delta" && ev.delta?.type === "input_json_delta") json += ev.delta.partial_json;
+        else if (ev.type === "content_block_start" && ev.content_block?.type === "tool_use") blocks[ev.index] = "";
+        else if (ev.type === "content_block_delta" && ev.delta?.type === "input_json_delta") { blocks[ev.index] = (blocks[ev.index] || "") + ev.delta.partial_json; json += ev.delta.partial_json; }
         else if (ev.type === "content_block_delta" && ev.delta?.type === "text_delta") text += ev.delta.text;
         else if (ev.type === "message_delta") { usage.output_tokens = ev.usage?.output_tokens || usage.output_tokens; stop = ev.delta?.stop_reason || stop; }
         else if (ev.type === "error") throw Object.assign(new Error(ev.error?.message ? `Claude: ${ev.error.message.slice(0, 300)}` : "Claude stopped unexpectedly."), { status: 502 });
@@ -188,17 +208,21 @@ async function claudeTool(key, model, messages, onUsage, tool = TOOLS.create) {
     }
     onUsage?.(usage);
     if (stop === "max_tokens") throw Object.assign(new Error("This building is too large to draw in one go. Try one floor at a time."), { status: 422 });
-    // Normally the plan arrives as the tool call; if Claude wrote it as text instead, read the JSON from the text.
+    // Normally the plan arrives as one tool call. Claude may split it into several calls, write it as text,
+    // or leave small JSON mistakes: parse each call on its own and repair what can be repaired.
+    const parse = str => { try { return JSON.parse(str); } catch { return JSON.parse(jsonrepair(str)); } };
     const fromText = () => {
       const fence = /```(?:json)?\s*([\s\S]*?)```/.exec(text);
       const raw = fence ? fence[1] : text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1);
-      const o = JSON.parse(raw);
-      return o.building ? o : { building: o, summary: "", assumptions: [] };
+      const o = parse(raw);
+      return o.building || o.add || o.update || o.remove ? o : { building: o, summary: "", assumptions: [] };
     };
+    const calls = blocks.filter(x => typeof x === "string" && x.trim());
     let out;
-    try { out = json.trim() ? JSON.parse(json) : fromText(); }
-    catch { console.error(`sketch ai: unparseable reply (stop=${stop}, tool json ${json.length} chars, text ${text.length} chars): ${(json || text).slice(0, 300)}`); throw Object.assign(new Error("Claude returned an incomplete drawing. Please try again."), { status: 502 }); }
-    return { raw: out, info: { stop, jsonLen: json.length, textLen: text.length } };
+    try { out = calls.length ? calls.map(parse) : [fromText()]; }
+    catch { console.error(`sketch ai: unparseable reply (stop=${stop}, ${calls.length} tool calls, tool json ${json.length} chars, text ${text.length} chars): ${(json || text).slice(0, 300)} … ${(json || text).slice(-200)}`); return { raw: null, info: { stop, jsonLen: json.length, textLen: text.length } }; }
+    if (calls.length > 1) console.log(`sketch ai: reply came in ${calls.length} tool calls`);
+    return { raw: out, info: { stop, jsonLen: json.length, textLen: text.length } }; // raw: array of calls
   } finally { clearTimeout(timer); }
 }
 
@@ -252,14 +276,30 @@ export function sketchRoutes(limit) {
       const tool = mode === "edit" ? TOOLS.edit : TOOLS.create;
       const ask = async extra => {
         const { raw, info } = await withAnthropicBackup(key, k => claudeTool(k, model, [{ role: "user", content: extra ? [...content, { type: "text", text: extra }] : content }], add, tool));
+        if (!raw) return null;
+        const calls = raw.map(p => typeof p === "string" ? (() => { try { return JSON.parse(p); } catch { return {}; } })() : p || {});
         if (mode === "edit") {
-          const p = typeof raw === "string" ? (() => { try { return JSON.parse(raw); } catch { return {}; } })() : raw || {};
           // A full model sent instead of changes still works.
-          if (p.building || Array.isArray(p.walls)) return coerce(p, info);
-          if (!p.add && !p.update && !p.remove && !p.roof && !p.materials) { console.error(`sketch ai: empty edit (stop=${info.stop}, keys=${Object.keys(p).join(",")})`); return null; }
-          return { building: mergePatch(b.building, p), summary: p.summary, assumptions: p.assumptions };
+          const full = calls.find(p => p.building || Array.isArray(p.walls));
+          if (full) return coerce(full, info);
+          const patches = calls.filter(p => p.add || p.update || p.remove || p.roof || p.materials);
+          if (!patches.length) { console.error(`sketch ai: empty edit (stop=${info.stop}, keys=${calls.map(p => Object.keys(p).join(",")).join(" | ")})`); return null; }
+          // Several calls are one change: combine them so ids carry across before merging.
+          const asObj = v => { if (typeof v === "string") { try { return JSON.parse(v); } catch { return {}; } } return v && typeof v === "object" ? v : {}; };
+          const asArr = v => { if (typeof v === "string") { try { v = JSON.parse(v); } catch { return []; } } return Array.isArray(v) ? v : []; };
+          const combined = { add: {}, update: {}, remove: {} };
+          for (const p of patches) {
+            for (const g of ["add", "update", "remove"]) for (const c of COLLECTIONS) {
+              const items = asArr(asObj(p[g])[c]);
+              if (items.length) combined[g][c] = [...(combined[g][c] || []), ...items];
+            }
+            for (const k of ["roof", "materials", "notes", "name"]) if (p[k] != null) combined[k] = p[k];
+          }
+          const building = mergePatch(b.building, combined);
+          const first = patches.find(p => p.summary) || {};
+          return { building, summary: first.summary, assumptions: patches.flatMap(p => Array.isArray(p.assumptions) ? p.assumptions : []) };
         }
-        return coerce(raw, info);
+        return coerce(calls.find(p => p.building || Array.isArray(p.walls)) || calls[0], info);
       };
       let out = await ask();
       if (!out?.building || !Array.isArray(out.building.walls)) {
