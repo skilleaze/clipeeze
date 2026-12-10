@@ -221,6 +221,14 @@ export class Viewer {
     this.camera.aspect = w / h; this.camera.updateProjectionMatrix()
   }
 
+  /** Current camera in plan coordinates, for making a render of exactly this view. */
+  pose() {
+    const c = this.camera.position
+    const dir = new THREE.Vector3(); this.camera.getWorldDirection(dir)
+    const t = this.mode === 'orbit' ? this.orbit.target.clone() : c.clone().addScaledVector(dir, 5)
+    return { pos: [c.x, -c.z, c.y] as [number, number, number], target: [t.x, -t.z, t.y] as [number, number, number], fov: this.camera.fov, interior: this.mode === 'walk' }
+  }
+
   snapshot(): string {
     this.renderer.render(this.scene, this.camera)
     return this.renderer.domElement.toDataURL('image/jpeg', 0.92)

@@ -3,7 +3,7 @@ import type { Building } from './model'
 import type { ViewMode } from './viewer3d'
 import { Viewer } from './viewer3d'
 
-export interface View3DHandle { snapshot: () => string | null; topView: () => void }
+export interface View3DHandle { snapshot: () => string | null; topView: () => void; pose: () => ReturnType<Viewer['pose']> | null }
 
 /** Wraps the three.js viewer: orbit and walk modes, roof and furniture switches. */
 const View3D = forwardRef<View3DHandle, { building: Building; roof: boolean; furniture: boolean; maxLevel?: number; onReady?: (thumb: string) => void }>(
@@ -29,7 +29,7 @@ const View3D = forwardRef<View3DHandle, { building: Building; roof: boolean; fur
       if (onReady) { const t = setTimeout(() => { const s = viewer.current?.snapshot(); if (s) shrink(s).then(t => t && onReady(t)) }, 400); return () => clearTimeout(t) }
     }, [building, roof, furniture, maxLevel]) // eslint-disable-line react-hooks/exhaustive-deps
 
-    useImperativeHandle(ref, () => ({ snapshot: () => viewer.current?.snapshot() ?? null, topView: () => viewer.current?.topView() }), [])
+    useImperativeHandle(ref, () => ({ snapshot: () => viewer.current?.snapshot() ?? null, topView: () => viewer.current?.topView(), pose: () => viewer.current?.pose() ?? null }), [])
     const go = (m: ViewMode) => {
       const v = viewer.current; if (!v) return
       v.setMode(m)

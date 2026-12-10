@@ -1,9 +1,10 @@
 // Projects are kept in this browser. Each project stores its model, its version history and the chat.
 import type { Building } from './model'
 import { normalize } from './model'
+import type { Render, View } from './renders'
 
 export interface Message { id: string; role: 'user' | 'ai' | 'error'; text: string; images?: string[]; assumptions?: string[]; at: number }
-export interface Project { id: string; name: string; building: Building | null; versions: Building[]; messages: Message[]; thumb?: string; updatedAt: number }
+export interface Project { id: string; name: string; building: Building | null; versions: Building[]; messages: Message[]; thumb?: string; updatedAt: number; renders?: Render[]; customViews?: View[] }
 export interface ProjectMeta { id: string; name: string; thumb?: string; updatedAt: number; rooms: number; area?: number }
 
 const INDEX = 'sketcheaze.projects', KEY = (id: string) => `sketcheaze.p.${id}`
@@ -20,7 +21,7 @@ export function loadProject(id: string): Project | null {
   } catch { return null }
 }
 export function saveProject(p: Project) {
-  const slim = { ...p, versions: p.versions.slice(-20), messages: p.messages.slice(-60).map(m => ({ ...m, images: m.images?.slice(0, 4).filter(i => i.length < 120_000) })) }
+  const slim = { ...p, renders: (p.renders || []).slice(-200), customViews: (p.customViews || []).slice(-12).map(v => ({ ...v, image: v.image && v.image.length < 250_000 ? v.image : undefined })), versions: p.versions.slice(-20), messages: p.messages.slice(-60).map(m => ({ ...m, images: m.images?.slice(0, 4).filter(i => i.length < 120_000) })) }
   const meta: ProjectMeta = { id: p.id, name: p.name, thumb: p.thumb, updatedAt: p.updatedAt, rooms: p.building?.rooms.length ?? 0 }
   const write = () => {
     localStorage.setItem(KEY(p.id), JSON.stringify(slim))
@@ -28,7 +29,7 @@ export function saveProject(p: Project) {
   }
   try { write() } catch {
     // Storage full: drop chat pictures and older versions, then try again.
-    slim.messages = slim.messages.map(m => ({ ...m, images: undefined })); slim.versions = slim.versions.slice(-5)
+    slim.messages = slim.messages.map(m => ({ ...m, images: undefined })); slim.versions = slim.versions.slice(-5); slim.customViews = slim.customViews.map(v => ({ ...v, image: undefined }))
     try { write() } catch { /* still full; the project stays open in memory */ }
   }
 }

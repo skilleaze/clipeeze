@@ -23,7 +23,7 @@ export async function signIn() {
   if (error) throw error
 }
 export async function signOut() { await sb?.auth.signOut() }
-async function headers(): Promise<Record<string, string>> {
+export async function authHeaders(): Promise<Record<string, string>> {
   const h: Record<string, string> = { 'Content-Type': 'application/json' }
   if (sb) { const { data } = await sb.auth.getSession(); if (data.session) h.Authorization = `Bearer ${data.session.access_token}` }
   return h
@@ -34,7 +34,7 @@ export class ApiError extends Error {
   constructor(msg: string, code?: string, status?: number) { super(msg); this.code = code; this.status = status }
 }
 async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const r = await fetch(path, { ...init, headers: { ...(await headers()), ...(init.headers || {}) } })
+  const r = await fetch(path, { ...init, headers: { ...(await authHeaders()), ...(init.headers || {}) } })
   const body = await r.json().catch(() => ({}))
   if (!r.ok) throw new ApiError(body.error || `Request failed (${r.status})`, body.code, r.status)
   return body as T

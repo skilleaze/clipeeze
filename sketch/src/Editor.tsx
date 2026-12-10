@@ -9,6 +9,7 @@ import PlanView from './PlanView'
 import View3D from './View3D'
 import type { View3DHandle } from './View3D'
 import { sheetSvg } from './sheet'
+import RenderPanel from './RenderPanel'
 
 export interface Start { sketch?: string; prompt?: string }
 interface Attachment { id: string; role: AiImage['role']; data: string; name: string; video?: boolean }
@@ -28,7 +29,7 @@ export default function Editor({ initial, start, onSaved, onNeed, onCharged }: {
 }) {
   const [p, setP] = useState<Project>(initial)
   const [redo, setRedo] = useState<Building[]>([])
-  const [tab, setTab] = useState<'plan' | '3d'>(initial.building ? '3d' : 'plan')
+  const [tab, setTab] = useState<'plan' | '3d' | 'render'>(initial.building ? '3d' : 'plan')
   const [level, setLevel] = useState(initial.building?.levels[0]?.id ?? 'L1')
   const [cut, setCut] = useState<string>('all')
   const [sel, setSel] = useState<string | null>(null)
@@ -136,9 +137,18 @@ export default function Editor({ initial, start, onSaved, onNeed, onCharged }: {
       if (kind === 'svg') download(new Blob([sheetSvg(b, level).svg], { type: 'image/svg+xml' }), `${base} ${sortedLevels[levelIdx]?.name ?? ''}.svg`)
       if (kind === 'dae') { const { exportDAE } = await import('./export3d'); download(exportDAE(b), `${base}.dae`) }
       if (kind === 'glb') { const { exportGLB } = await import('./export3d'); download(await exportGLB(b), `${base}.glb`) }
+      if (kind === 'ifc') { const { exportIFC } = await import('./ifc'); download(exportIFC(b), `${base}.ifc`) }
       if (kind === 'json') download(new Blob([JSON.stringify(b, null, 2)], { type: 'application/json' }), `${base}.sketcheaze.json`)
       if (kind === 'png') { const s = view3d.current?.snapshot(); if (s) { const blob = await (await fetch(s)).blob(); download(blob, `${base} 3D view.jpg`) } else setNote('Open the 3D view first.') }
     } catch (e) { setNote(`Download failed: ${(e as Error).message}`) }
+  }
+
+  const renderThisView = () => {
+    const pose = view3d.current?.pose(); if (!pose) return
+    const n = (p.customViews?.length ?? 0) + 1
+    const v = { id: `custom-${newId()}`, label: `My view ${n}`, kind: 'custom' as const, ...pose }
+    setP(x => ({ ...x, customViews: [v, ...(x.customViews ?? [])], updatedAt: Date.now() }))
+    setTab('render')
   }
 
   // ---- selection ----
@@ -200,6 +210,7 @@ export default function Editor({ initial, start, onSaved, onNeed, onCharged }: {
           <div className="seg">
             <button className={tab === 'plan' ? 'on' : ''} onClick={() => setTab('plan')}>2D Plan</button>
             <button className={tab === '3d' ? 'on' : ''} onClick={() => setTab('3d')}>3D</button>
+            <button className={tab === 'render' ? 'on' : ''} onClick={() => b && setTab('render')} disabled={!b}>Renders</button>
           </div>
           {b && sortedLevels.length > 1 && tab === 'plan' && <div className="seg levels">{sortedLevels.map(l => <button key={l.id} className={l.id === level ? 'on' : ''} onClick={() => setLevel(l.id)}>{l.name}</button>)}</div>}
           {b && sortedLevels.length > 1 && tab === '3d' && <div className="seg levels" title="Show the building up to this floor">
@@ -210,6 +221,7 @@ export default function Editor({ initial, start, onSaved, onNeed, onCharged }: {
             <label className="tog"><input type="checkbox" checked={roof} onChange={e => setRoof(e.target.checked)} /> Roof</label>
             <label className="tog"><input type="checkbox" checked={furniture} onChange={e => setFurniture(e.target.checked)} /> Furniture</label>
             <button className="ghost sm" onClick={() => { setRoof(false); view3d.current?.topView() }}>Top view</button>
+            <button className="ghost sm" onClick={renderThisView} title="Make a photoreal render from exactly this camera">Render this view</button>
           </>}
           {b && tab === 'plan' && <label className="tog"><input type="checkbox" checked={furniture} onChange={e => setFurniture(e.target.checked)} /> Furniture</label>}
           <div className="grow" />
@@ -222,6 +234,7 @@ export default function Editor({ initial, start, onSaved, onNeed, onCharged }: {
                 <button onClick={() => exportAs('pdf')}><b>PDF drawings</b><span>All floors, A3, to print or send</span></button>
                 <button onClick={() => exportAs('dxf')}><b>DXF for AutoCAD</b><span>Plans with layers, in metres</span></button>
                 <button onClick={() => exportAs('dae')}><b>SketchUp (.dae)</b><span>In SketchUp: File → Import</span></button>
+                <button onClick={() => exportAs('ifc')}><b>IFC for BIM</b><span>Revit, ArchiCAD: walls, doors, rooms</span></button>
                 <button onClick={() => exportAs('glb')}><b>3D model (.glb)</b><span>Blender, Rhino, Unreal, web</span></button>
                 <button onClick={() => exportAs('svg')}><b>SVG drawing</b><span>This floor, for Illustrator or Figma</span></button>
                 <button onClick={() => exportAs('png')}><b>3D view image</b><span>What you see in the 3D view</span></button>
@@ -236,7 +249,12 @@ export default function Editor({ initial, start, onSaved, onNeed, onCharged }: {
             <div className="placeholder">
               {busy !== null ? <><div className="spinner" /><p>Drawing your plan…</p></> : <><b>Your plan will appear here</b><p>Upload a sketch or describe the building on the left.</p></>}
             </div>
-          ) : tab === 'plan'
+          ) : tab === 'render'
+            ? <RenderPanel building={b} renders={p.renders ?? []} customViews={p.customViews ?? []} name={p.name}
+                onAdd={r => setP(x => ({ ...x, renders: [...(x.renders ?? []), r], thumb: r.kind === 'image' ? x.thumb : x.thumb, updatedAt: Date.now() }))}
+                onRemoveView={id => setP(x => ({ ...x, customViews: (x.customViews ?? []).filter(v => v.id !== id), updatedAt: Date.now() }))}
+                onNeed={onNeed} onCharged={onCharged} />
+          : tab === 'plan'
             ? <PlanView building={b} level={level} selected={sel} onSelect={setSel} furniture={furniture} />
             : <View3D ref={view3d} building={b} roof={roof} furniture={furniture} maxLevel={cutIdx < 0 ? undefined : cutIdx} onReady={thumb => setP(x => x.thumb === thumb ? x : { ...x, thumb })} />}
 
