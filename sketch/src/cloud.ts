@@ -62,3 +62,12 @@ export async function syncProjects(userId: string | null): Promise<{ uploaded: n
   }
   return { uploaded, downloaded }
 }
+
+/** Keeps a finished film in the user's account storage. Returns its lasting link, or null if that isn't possible. */
+export async function saveFilm(blob: Blob, projectId: string, id: string): Promise<string | null> {
+  const sb = supabase(); if (!sb || !uid) return null
+  const path = `${uid}/${projectId}/${id}.mp4`
+  const { error } = await sb.storage.from('sketch-media').upload(path, blob, { contentType: 'video/mp4', upsert: true })
+  if (error) { console.warn('Could not keep the film in your account:', error.message); return null }
+  return sb.storage.from('sketch-media').getPublicUrl(path).data.publicUrl
+}

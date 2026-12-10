@@ -8,7 +8,7 @@ import { outsideSign } from './plan2d'
 import { ApiError, authHeaders } from './api'
 
 export interface View { id: string; label: string; kind: 'interior' | 'exterior' | 'custom'; room?: string; pos: [number, number, number]; target: [number, number, number]; fov: number; image?: string; interior?: boolean }
-export interface Render { id: string; viewId: string; label: string; kind: 'image' | 'video'; url: string; prompt: string; at: number }
+export interface Render { id: string; viewId: string; label: string; kind: 'image' | 'video'; url: string; prompt: string; at: number; film?: boolean; expires?: number; seconds?: number }
 
 /** Cameras for every room (from a corner, looking across) and four outside views. */
 export function autoViews(b: Building): View[] {
@@ -126,5 +126,49 @@ export async function generate(body: Record<string, unknown>, onTick?: (s: numbe
     if (s.status === 'success' && s.outputs?.[0]?.url) return s.outputs[0].url
     if (s.status === 'error') throw new ApiError(s.error || 'The render failed. You were not charged.')
     if (Date.now() - started > 15 * 60_000) throw new ApiError('This is taking too long. Please try again.')
+  }
+}
+
+// ---- walkthrough film ----
+const rank = (v: View, b: Building) => {
+  if (v.id === 'ext-aerial') return 0
+  if (v.id === 'ext-front') return 1
+  if (v.id === 'ext-front2') return 2
+  if (v.kind === 'interior') {
+    const room = b.rooms.find(r => r.id === v.room)
+    const lv = room ? levelOf(b, room.level) : null
+    const name = (room?.name || v.label).toLowerCase()
+    const pri = /entr|foyer|hall|lobby|majlis/.test(name) ? 0 : /living|lounge|family/.test(name) ? 1 : /dining/.test(name) ? 2 : /kitchen|pantry/.test(name) ? 3 : /bed|master|suite/.test(name) ? 5 : /bath|wc|toilet|powder|laundry|store|maid|utility/.test(name) ? 7 : 4
+    return 10 + (lv?.elevation ?? 0) * 10 + pri
+  }
+  if (v.kind === 'custom') return 900
+  return 1000 // rear view and other exteriors close the film
+}
+/** The order the camera visits the rendered views: drone in, front, through the house floor by floor, out the back. */
+export function filmOrder(b: Building, views: View[], stills: Map<string, Render>): { view: View; still: Render }[] {
+  return views.filter(v => stills.has(v.id)).sort((x, y) => rank(x, b) - rank(y, b)).map(v => ({ view: v, still: stills.get(v.id)! }))
+}
+export function transitionPrompt(a: View, b: View, style: string) {
+  const inside = (v: View) => v.kind === 'interior'
+  const move = !inside(a) && !inside(b)
+    ? (a.id === 'ext-aerial' ? 'The camera descends smoothly like a drone from the aerial view down to eye level at the front of the house.' : 'The camera glides smoothly around the outside of the house at eye level, like a steadicam.')
+    : !inside(a) && inside(b) ? `First-person view: the camera walks up to the front entrance, through the door and into the ${b.label.toLowerCase()}.`
+    : inside(a) && !inside(b) ? 'First-person view: the camera walks out of the house into the garden and turns to look back at the building.'
+    : `First-person view at eye height: the camera walks smoothly from the ${a.label.toLowerCase()} through the doorway into the ${b.label.toLowerCase()}.`
+  return `Cinematic architectural walkthrough. ${move} Start exactly on the first frame and end exactly on the last frame. ` +
+    `Smooth gimbal movement, no cuts, natural light, the architecture, materials and furniture stay exactly as shown${style ? ` (${style.slice(0, 120)})` : ''}. No people, no text, no watermark.`
+}
+export async function joinFilm(clips: string[], title: string, onStep?: (s: string) => void): Promise<{ id: string; url: string; seconds: number }> {
+  const r = await fetch('/api/sketch/film', { method: 'POST', headers: await authHeaders(), body: JSON.stringify({ clips, title, subtitle: 'Walkthrough · made with Sketcheaze' }) })
+  const out = await r.json().catch(() => ({}))
+  if (!r.ok) throw new ApiError(out.error || `Request failed (${r.status})`, out.code, r.status)
+  const started = Date.now()
+  for (;;) {
+    await new Promise(res => setTimeout(res, 2500))
+    const s = await (await fetch(`/api/sketch/film/${out.id}`, { headers: await authHeaders() })).json().catch(() => ({ status: 'working' }))
+    if (s.step) onStep?.(s.step)
+    if (s.status === 'success') return { id: out.id, url: `${location.origin}/api/sketch/film/${out.id}?download=1`, seconds: s.seconds }
+    if (s.status === 'error') throw new ApiError(s.error || "Couldn't join the film.")
+    if (Date.now() - started > 20 * 60_000) throw new ApiError('Joining the film is taking too long. Please try again.')
   }
 }

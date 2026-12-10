@@ -15,6 +15,7 @@ import { audioRoutes } from "./audio.mjs";
 import { renderAvailable } from "./render.mjs";
 import { avatarRoutes } from "./avatar.mjs";
 import { sketchRoutes } from "./sketch.mjs";
+import { filmRoutes } from "./film.mjs";
 import { billingOn, billingRoutes, platform, charge, settle, refund, pending, estimateUSD, userOf, partnerOf } from "./billing.mjs";
 const PLATFORM = billingOn;
 
@@ -275,6 +276,7 @@ app.use("/api/design", designRoutes(limit));
 app.use("/api/edit", editorRoutes(limit));
 app.use("/api/audio", audioRoutes(limit));
 app.use("/api/sketch", sketchRoutes(limit));
+app.use("/api/sketch", filmRoutes(limit));
 
 app.use("/api", (_req, res) => res.status(404).json({ error: "Not found" }));
 

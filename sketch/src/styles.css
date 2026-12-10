@@ -334,3 +334,25 @@ button:disabled { opacity: .45; cursor: not-allowed; }
 .moved b { flex-basis: 100%; font-family: var(--display); }
 .moved span { flex: 1; min-width: 220px; color: var(--ink2); }
 .moved a { text-decoration: none; }
+/* walkthrough film */
+.film { margin: 0 0 18px; padding: 16px; border-radius: 20px; background: linear-gradient(160deg, rgba(11,23,48,.92), rgba(27,43,85,.9)); color: #fff; box-shadow: var(--shadow); }
+.film .fine { color: rgba(255,255,255,.72); }
+.film-head { display: flex; gap: 14px; align-items: flex-start; flex-wrap: wrap; }
+.film-head > div:first-child { flex: 1; min-width: 260px; }
+.film h4 { margin: 0 0 4px; font-family: var(--display); font-size: 17px; }
+.film-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.film .ghost { color: var(--ink); }
+.film-route { display: flex; gap: 8px; overflow-x: auto; margin-top: 12px; padding-bottom: 4px; scrollbar-width: thin; }
+.film-route span { flex: none; width: 132px; }
+.film-route img { width: 132px; aspect-ratio: 16/9; object-fit: cover; border-radius: 8px; display: block; border: 1px solid rgba(255,255,255,.15); }
+.film-route em { display: block; font-style: normal; font-size: 11px; margin-top: 4px; color: rgba(255,255,255,.8); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.film-progress { display: flex; gap: 12px; align-items: center; margin-top: 14px; }
+.film-progress .spinner { margin: 0; flex: none; border-color: rgba(255,255,255,.15); border-top-color: var(--gold); }
+.film-progress > div:last-child { flex: 1; }
+.bar-track { height: 6px; border-radius: 9px; background: rgba(255,255,255,.14); margin: 6px 0; overflow: hidden; }
+.bar-track i { display: block; height: 100%; background: linear-gradient(90deg, var(--gold-lo), var(--gold)); transition: width .4s; }
+.film-player { margin-top: 14px; }
+.film-player video { width: 100%; border-radius: 12px; background: #000; display: block; aspect-ratio: 16/9; }
+.film-player .row { color: #fff; flex-wrap: wrap; }
+.film .verr { color: #ffb4a2; margin: 10px 0 0; }
+@media (max-width: 600px) { .film-actions { width: 100%; } .film-actions button { flex: 1; min-height: 44px; } }

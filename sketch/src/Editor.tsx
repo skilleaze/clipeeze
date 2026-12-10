@@ -272,7 +272,7 @@ export default function Editor({ initial, start, onSaved, onNeed, onCharged }: {
               {busy !== null ? <><div className="spinner" /><p>Drawing your plan…</p></> : <><b>Your plan will appear here</b><p>Upload a sketch or describe the building on the left.</p></>}
             </div>
           ) : tab === 'render'
-            ? <RenderPanel building={b} renders={p.renders ?? []} customViews={p.customViews ?? []} name={p.name}
+            ? <RenderPanel building={b} renders={p.renders ?? []} customViews={p.customViews ?? []} name={p.name} projectId={p.id}
                 onAdd={r => setP(x => ({ ...x, renders: [...(x.renders ?? []), r], thumb: r.kind === 'image' ? x.thumb : x.thumb, updatedAt: Date.now() }))}
                 onRemoveView={id => setP(x => ({ ...x, customViews: (x.customViews ?? []).filter(v => v.id !== id), updatedAt: Date.now() }))}
                 onNeed={onNeed} onCharged={onCharged} />
