@@ -57,7 +57,7 @@ const BUILDING_SCHEMA = {
 };
 
 const SYSTEM = `You are the drafting engine inside Sketcheaze, a tool architects and home owners use to turn rough sketches into proper measured plans and 3D models.
-You always answer by calling the save_building tool with the COMPLETE building model. The app draws the 2D plan, the 3D model and all exports from that model, so it must be geometrically exact.
+You ALWAYS answer with exactly one call to the save_building tool containing the COMPLETE building model, and no other reply. Never answer in plain text. The app draws the 2D plan, the 3D model and all exports from that model, so it must be geometrically exact.
 
 COORDINATES AND UNITS
 - Metres. Plan coordinates: x grows to the east (right of the sketch), y grows to the north (up on the sketch). Put the bottom-left outside corner near (0,0).
@@ -95,7 +95,7 @@ async function claudeTool(key, model, messages, onUsage) {
       body: JSON.stringify({
         model, max_tokens: MAX_OUT, stream: true, system: SYSTEM, messages,
         tools: [{ name: "save_building", description: "Save the complete building model.", input_schema: BUILDING_SCHEMA }],
-        tool_choice: { type: "tool", name: "save_building" },
+        tool_choice: { type: "auto" },
       }),
     });
     if (!r.ok) {
@@ -107,7 +107,7 @@ async function claudeTool(key, model, messages, onUsage) {
       throw Object.assign(new Error(msg ? `Claude: ${msg.slice(0, 300)}` : "Claude couldn't complete this request."), { status: 502 });
     }
     // Read the event stream and collect the tool input as it arrives.
-    let json = "", usage = { input_tokens: 0, output_tokens: 0 }, stop = "", buf = "";
+    let json = "", text = "", usage = { input_tokens: 0, output_tokens: 0 }, stop = "", buf = "";
     const dec = new TextDecoder();
     for await (const chunk of r.body) {
       buf += dec.decode(chunk, { stream: true });
@@ -119,13 +119,22 @@ async function claudeTool(key, model, messages, onUsage) {
         let ev; try { ev = JSON.parse(data); } catch { continue; }
         if (ev.type === "message_start") usage.input_tokens = ev.message?.usage?.input_tokens || 0;
         else if (ev.type === "content_block_delta" && ev.delta?.type === "input_json_delta") json += ev.delta.partial_json;
+        else if (ev.type === "content_block_delta" && ev.delta?.type === "text_delta") text += ev.delta.text;
         else if (ev.type === "message_delta") { usage.output_tokens = ev.usage?.output_tokens || usage.output_tokens; stop = ev.delta?.stop_reason || stop; }
         else if (ev.type === "error") throw Object.assign(new Error(ev.error?.message ? `Claude: ${ev.error.message.slice(0, 300)}` : "Claude stopped unexpectedly."), { status: 502 });
       }
     }
     onUsage?.(usage);
     if (stop === "max_tokens") throw Object.assign(new Error("This building is too large to draw in one go. Try one floor at a time."), { status: 422 });
-    try { return JSON.parse(json); } catch { throw Object.assign(new Error("Claude returned an incomplete drawing. Please try again."), { status: 502 }); }
+    // Normally the plan arrives as the tool call; if Claude wrote it as text instead, read the JSON from the text.
+    const fromText = () => {
+      const fence = /```(?:json)?\s*([\s\S]*?)```/.exec(text);
+      const raw = fence ? fence[1] : text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1);
+      const o = JSON.parse(raw);
+      return o.building ? o : { building: o, summary: "", assumptions: [] };
+    };
+    try { return json.trim() ? JSON.parse(json) : fromText(); }
+    catch { throw Object.assign(new Error("Claude returned an incomplete drawing. Please try again."), { status: 502 }); }
   } finally { clearTimeout(timer); }
 }
 
