@@ -56,6 +56,50 @@ const BUILDING_SCHEMA = {
   },
 };
 
+// Edits send only what changes; the server merges them into the current model.
+const B = BUILDING_SCHEMA.properties.building.properties;
+const optional = item => ({ ...item, required: ["id"] });
+const COLLECTIONS = ["levels", "walls", "openings", "rooms", "furniture"];
+const PATCH_SCHEMA = {
+  type: "object",
+  required: ["summary"],
+  properties: {
+    summary: BUILDING_SCHEMA.properties.summary,
+    assumptions: BUILDING_SCHEMA.properties.assumptions,
+    add: { type: "object", description: "New elements, each with a NEW unique id.", properties: Object.fromEntries(COLLECTIONS.map(c => [c, B[c]])) },
+    update: { type: "object", description: "Changed elements: the id plus ONLY the fields that change.", properties: Object.fromEntries(COLLECTIONS.map(c => [c, { type: "array", items: optional(B[c].items) }])) },
+    remove: { type: "object", description: "Ids of elements to delete.", properties: Object.fromEntries(COLLECTIONS.map(c => [c, { type: "array", items: { type: "string" } }])) },
+    roof: B.roof, materials: B.materials, notes: B.notes, name: B.name,
+  },
+};
+const TOOLS = {
+  create: { name: "save_building", description: "Save the complete building model.", input_schema: BUILDING_SCHEMA },
+  edit: { name: "apply_changes", description: "Apply changes to the current building model: only what is added, changed or removed.", input_schema: PATCH_SCHEMA },
+};
+
+/** Merges an apply_changes patch into the current model. */
+function mergePatch(cur, patch) {
+  const b = JSON.parse(JSON.stringify(cur || {}));
+  for (const c of COLLECTIONS) if (!Array.isArray(b[c])) b[c] = [];
+  const parse = v => { if (typeof v !== "string") return v; try { return JSON.parse(v); } catch { return v; } };
+  const group = g => { g = parse(g); return g && typeof g === "object" ? g : {}; };
+  const add = group(patch.add), upd = group(patch.update), rem = group(patch.remove);
+  for (const c of COLLECTIONS) {
+    const gone = new Set((parse(rem[c]) || []).map(String));
+    if (c === "levels" && gone.size) for (const k of ["walls", "rooms", "furniture"]) b[k] = b[k].filter(x => !gone.has(x.level));
+    b[c] = b[c].filter(x => !gone.has(String(x.id)));
+    for (const u of parse(upd[c]) || []) { const i = b[c].findIndex(x => x.id === u?.id); if (i >= 0) b[c][i] = { ...b[c][i], ...u }; }
+    for (const a of parse(add[c]) || []) { if (!a || typeof a !== "object") continue; const i = b[c].findIndex(x => x.id === a.id); if (i >= 0) b[c][i] = a; else b[c].push(a); }
+  }
+  const walls = new Set(b.walls.map(w => w.id));
+  b.openings = b.openings.filter(o => walls.has(o.wall));
+  if (patch.roof) b.roof = { ...(b.roof || {}), ...parse(patch.roof) };
+  if (patch.materials) b.materials = { ...(b.materials || {}), ...parse(patch.materials) };
+  if (Array.isArray(parse(patch.notes))) b.notes = parse(patch.notes);
+  if (typeof patch.name === "string" && patch.name.trim()) b.name = patch.name;
+  return b;
+}
+
 const SYSTEM = `You are the drafting engine inside Sketcheaze, a tool architects and home owners use to turn rough sketches into proper measured plans and 3D models.
 You ALWAYS answer with exactly one call to the save_building tool containing the COMPLETE building model, and no other reply. Never answer in plain text. The app draws the 2D plan, the 3D model and all exports from that model, so it must be geometrically exact.
 
@@ -79,8 +123,9 @@ READING A SKETCH
 - If a photo shows several floors, create one level per floor.
 
 EDITING
-- When you receive a current model and a request, return the whole updated model. Change only what the request needs, keep every other element (including ids) exactly as it was, and keep the plan valid: walls joined, openings inside walls, rooms closed, furniture inside rooms.
-- Reference images show a style, facade, material or layout the user likes: apply what fits (colours, window rhythm, roof type, materials, furniture) to the model.
+- When you receive a current model and a request, call apply_changes with ONLY what changes: new elements in add (with new unique ids), changed elements in update (the id plus only the changed fields), and ids to delete in remove. Never repeat unchanged elements. Keep the plan valid: walls joined, openings inside walls, rooms closed, furniture inside rooms.
+- To add a floor: add one level (elevation = the floor below's elevation + its height + about 0.3 slab) and all its walls, openings, rooms and furniture, plus stairs at the same position on both levels. Upper-floor exterior walls normally sit over the ground-floor exterior walls unless told otherwise.
+- Images sent with an edit can be a sketch of a new floor or area (draw it to scale and line it up with the existing walls), or a reference for style, facade, materials or layout (apply what fits). The request says which.
 - If the request cannot be done in a plan model (for example a photoreal render), make the closest sensible change and say so in the summary.
 
 Write the summary for a non-technical user in one or two short sentences.`;
@@ -102,7 +147,7 @@ function coerce(out, info) {
   return out;
 }
 
-async function claudeTool(key, model, messages, onUsage) {
+async function claudeTool(key, model, messages, onUsage, tool = TOOLS.create) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 9 * 60_000);
   try {
@@ -111,7 +156,7 @@ async function claudeTool(key, model, messages, onUsage) {
       headers: { "x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json" },
       body: JSON.stringify({
         model, max_tokens: MAX_OUT, stream: true, system: SYSTEM, messages,
-        tools: [{ name: "save_building", description: "Save the complete building model.", input_schema: BUILDING_SCHEMA }],
+        tools: [tool],
         tool_choice: { type: "auto" },
       }),
     });
@@ -153,7 +198,7 @@ async function claudeTool(key, model, messages, onUsage) {
     let out;
     try { out = json.trim() ? JSON.parse(json) : fromText(); }
     catch { console.error(`sketch ai: unparseable reply (stop=${stop}, tool json ${json.length} chars, text ${text.length} chars): ${(json || text).slice(0, 300)}`); throw Object.assign(new Error("Claude returned an incomplete drawing. Please try again."), { status: 502 }); }
-    return coerce(out, { stop, jsonLen: json.length, textLen: text.length });
+    return { raw: out, info: { stop, jsonLen: json.length, textLen: text.length } };
   } finally { clearTimeout(timer); }
 }
 
@@ -181,7 +226,7 @@ export function sketchRoutes(limit) {
 
     const content = [];
     images.forEach((im, n) => {
-      const label = im.role === "sketch" ? "The user's sketch / plan to convert:" : im.role === "frame" ? `Frame ${n + 1} from the user's reference video:` : `Reference image ${n + 1} (style or design the user likes):`;
+      const label = im.role === "sketch" ? "The user's sketch / plan to convert:" : im.role === "frame" ? `Frame ${n + 1} from the user's reference video:` : (current ? `Image ${n + 1} from the user (a sketch of what to add, or a style reference; the request says which):` : `Reference image ${n + 1} (style or design the user likes):`);
       content.push({ type: "text", text: label }, { type: "image", source: { type: "base64", ...im.part } });
     });
     const history = (Array.isArray(b.history) ? b.history : []).slice(-6).map(h => `- ${String(h).slice(0, 300)}`).join("\n");
@@ -204,11 +249,23 @@ export function sketchRoutes(limit) {
     let usage = null;
     try {
       const add = u => { usage = { input_tokens: (usage?.input_tokens || 0) + (u.input_tokens || 0), output_tokens: (usage?.output_tokens || 0) + (u.output_tokens || 0) }; };
-      let out = await withAnthropicBackup(key, k => claudeTool(k, model, [{ role: "user", content }], add));
+      const tool = mode === "edit" ? TOOLS.edit : TOOLS.create;
+      const ask = async extra => {
+        const { raw, info } = await withAnthropicBackup(key, k => claudeTool(k, model, [{ role: "user", content: extra ? [...content, { type: "text", text: extra }] : content }], add, tool));
+        if (mode === "edit") {
+          const p = typeof raw === "string" ? (() => { try { return JSON.parse(raw); } catch { return {}; } })() : raw || {};
+          // A full model sent instead of changes still works.
+          if (p.building || Array.isArray(p.walls)) return coerce(p, info);
+          if (!p.add && !p.update && !p.remove && !p.roof && !p.materials) { console.error(`sketch ai: empty edit (stop=${info.stop}, keys=${Object.keys(p).join(",")})`); return null; }
+          return { building: mergePatch(b.building, p), summary: p.summary, assumptions: p.assumptions };
+        }
+        return coerce(raw, info);
+      };
+      let out = await ask();
       if (!out?.building || !Array.isArray(out.building.walls)) {
-        // One more try, asking plainly for the tool call.
-        const again = [...content, { type: "text", text: "Reply ONLY by calling save_building with {summary, assumptions, building}, where building is a JSON object (not a string) with levels, walls, openings, rooms, furniture, roof and materials." }];
-        out = await withAnthropicBackup(key, k => claudeTool(k, model, [{ role: "user", content: again }], add));
+        out = await ask(mode === "edit"
+          ? "Reply ONLY by calling apply_changes with {summary, add, update, remove} as JSON objects (not strings)."
+          : "Reply ONLY by calling save_building with {summary, assumptions, building}, where building is a JSON object (not a string) with levels, walls, openings, rooms, furniture, roof and materials.");
       }
       if (paid) await settle(paid.ledger, claudeCostUSD(model, usage));
       if (!out?.building || !Array.isArray(out.building.walls)) throw Object.assign(new Error("Claude didn't return a plan. Try again with a clearer photo or description."), { status: 502 });
