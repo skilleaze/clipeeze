@@ -1,0 +1,198 @@
+// Sketcheaze: Claude reads a sketch (or an existing building model plus a request)
+// and returns a complete building model through a forced tool call.
+// Charged through the shared Clipeazy wallet like every other studio feature.
+import express from "express";
+import { randomUUID } from "node:crypto";
+import { billingOn, platform, charge, settle, refund, claudeCostUSD, claudeHoldUSD, userOf } from "./billing.mjs";
+
+const MODELS = {
+  create: process.env.SKETCH_MODEL_CREATE || "claude-opus-5-5",
+  edit: process.env.SKETCH_MODEL_EDIT || "claude-sonnet-5-5",
+};
+const MAX_OUT = 32000;
+
+const keyOf = req => {
+  if (billingOn) return platform.anthropic || null;
+  const k = req.get("x-anthropic-key")?.trim() || (process.env.SKETCH_DEV === "1" ? process.env.ANTHROPIC_API_KEY : "") || "";
+  return /^sk-ant-[A-Za-z0-9_\-]{20,300}$/.test(k) ? k : null;
+};
+const imgParts = uri => { const m = /^data:(image\/(?:png|jpe?g|webp|gif));base64,([A-Za-z0-9+/=]+)$/.exec(uri || ""); return m ? { media_type: m[1].replace("jpg", "jpeg"), data: m[2] } : null; };
+
+const pt = { type: "array", items: { type: "number" }, minItems: 2, maxItems: 2 };
+const BUILDING_SCHEMA = {
+  type: "object",
+  required: ["summary", "building"],
+  properties: {
+    summary: { type: "string", description: "One or two plain sentences for the user saying what you drew or changed." },
+    assumptions: { type: "array", items: { type: "string" }, description: "Measurements or details you had to assume because the sketch or request did not give them. Short, specific, max 8." },
+    building: {
+      type: "object",
+      required: ["name", "levels", "walls", "openings", "rooms", "furniture", "roof", "materials"],
+      properties: {
+        name: { type: "string" },
+        notes: { type: "array", items: { type: "string" }, description: "Up to 6 short drawing notes printed in the title block (e.g. wall thicknesses, ceiling height)." },
+        levels: { type: "array", items: { type: "object", required: ["id", "name", "elevation", "height"], properties: { id: { type: "string" }, name: { type: "string" }, elevation: { type: "number" }, height: { type: "number" } } } },
+        walls: { type: "array", items: { type: "object", required: ["id", "level", "a", "b", "thickness"], properties: {
+          id: { type: "string" }, level: { type: "string" }, a: pt, b: pt, thickness: { type: "number" }, height: { type: "number" },
+          exterior: { type: "boolean" }, material: { type: "string", description: "Optional #rrggbb colour for this wall only." } } } },
+        openings: { type: "array", items: { type: "object", required: ["id", "wall", "type", "at", "width", "height"], properties: {
+          id: { type: "string" }, wall: { type: "string" },
+          type: { type: "string", enum: ["door", "double-door", "sliding-door", "garage-door", "window", "opening"] },
+          at: { type: "number", description: "Distance in metres from the wall's point a to the CENTRE of the opening." },
+          width: { type: "number" }, height: { type: "number" }, sill: { type: "number", description: "Windows only: height of the bottom of the window above the floor." },
+          swing: { type: "string", enum: ["left", "right"], description: "Side of the wall (looking from a to b) the door opens into." },
+          hinge: { type: "string", enum: ["start", "end"], description: "Hinge at the end of the opening nearer a (start) or b (end)." } } } },
+        rooms: { type: "array", items: { type: "object", required: ["id", "level", "name", "polygon"], properties: {
+          id: { type: "string" }, level: { type: "string" }, name: { type: "string" }, polygon: { type: "array", items: pt }, floor: { type: "string", description: "Optional #rrggbb floor colour." } } } },
+        furniture: { type: "array", items: { type: "object", required: ["id", "level", "type", "x", "y", "w", "d"], properties: {
+          id: { type: "string" }, level: { type: "string" }, type: { type: "string" }, x: { type: "number" }, y: { type: "number" },
+          w: { type: "number" }, d: { type: "number" }, h: { type: "number" }, rotation: { type: "number" } } } },
+        roof: { type: "object", required: ["type"], properties: {
+          type: { type: "string", enum: ["flat", "gable", "hip", "none"] }, pitch: { type: "number" }, overhang: { type: "number" },
+          ridge: { type: "string", enum: ["x", "y"] }, material: { type: "string" }, outline: { type: "array", items: pt } } },
+        materials: { type: "object", properties: Object.fromEntries(["exteriorWall", "interiorWall", "floor", "roof", "frame", "glass", "door", "ground"].map(k => [k, { type: "string" }])) },
+      },
+    },
+  },
+};
+
+const SYSTEM = `You are the drafting engine inside Sketcheaze, a tool architects and home owners use to turn rough sketches into proper measured plans and 3D models.
+You always answer by calling the save_building tool with the COMPLETE building model. The app draws the 2D plan, the 3D model and all exports from that model, so it must be geometrically exact.
+
+COORDINATES AND UNITS
+- Metres. Plan coordinates: x grows to the east (right of the sketch), y grows to the north (up on the sketch). Put the bottom-left outside corner near (0,0).
+- Walls are centrelines from point a to point b with a thickness. Walls that meet must share exactly the same end coordinates (or one ends exactly on the other's centreline for a T-junction). Never leave tiny gaps or overlaps. Do not split a straight wall just because a room changes on the other side unless needed; long walls with several doors are fine.
+- Mark every wall on the outside of the building exterior: true. Typical thickness: exterior 0.20–0.30, interior 0.10–0.15 (use 0.25 and 0.15 unless told otherwise).
+- Openings sit on one wall. "at" is the distance from that wall's point a to the opening centre. Keep every opening fully inside its wall with at least 0.1 m of wall on each side, and keep openings on the same wall from overlapping.
+- Typical sizes: doors 0.9 × 2.1 (bathrooms 0.8, main entrance 1.0–1.8, often a double-door), sliding doors 1.8–3.0 × 2.4, windows 1.2–2.4 wide, 1.2–1.8 high with sill 0.6–1.0, bathroom windows 0.6 × 0.6 with sill 1.6–1.8, garage doors 2.5–5.5 × 2.4.
+- Doors normally swing into the room they serve, not into corridors, with the hinge near a side wall.
+- Rooms: one polygon per room following the wall centrelines around it, counter-clockwise. Every enclosed space gets a room with a clear name (Living, Kitchen, Master Bedroom, Bath, Corridor, Majlis, Maid Room, Laundry, Store, Garage, etc.). The app computes areas itself.
+- Levels: the ground floor has elevation 0. Typical floor-to-floor 3.2–3.6 m; height is the clear wall height of that level. Upper floors sit at elevation = previous elevation + previous height + slab (≈0.3).
+- Furniture: x, y is the CENTRE; w is the width (left–right as seen from the front), d the depth; rotation in degrees counter-clockwise. At rotation 0 the back of the item faces north (+y), so a bed at rotation 0 has its headboard on its north side. Use rotation 90 for back facing west, 180 back facing south, -90 back facing east. Always place items fully inside their room, against walls where sensible, clear of doors and door swings. Use types like: bed, sofa, armchair, coffee table, dining table, desk, chair, tv unit, wardrobe, kitchen counter, kitchen island, wc, vanity sink, shower, bathtub, stairs, car, parking, plant, tree, pool, rug. Furnish every room sensibly unless the user asks for an empty plan. Stairs on every level they connect, same position.
+- Roof: flat (default for modern Gulf villas), gable or hip with pitch in degrees and overhang. Optional outline polygon for the roof footprint (outside faces of the exterior walls) when the building is not a rectangle.
+- Materials are #rrggbb colours: exteriorWall, interiorWall, floor, roof, frame (window frames), glass, door, ground. Choose realistic, tasteful colours that match the requested style. Individual walls and room floors may override them.
+
+READING A SKETCH
+- Read every written dimension and room label carefully and honour them exactly. Hand-drawn lines are wobbly: straighten them, square the corners, and snap positions to sensible values (usually 0.05 m) while keeping the written numbers.
+- If dimensions are missing, infer them from the written ones, from proportions, and from normal room sizes, and list what you assumed in "assumptions".
+- Keep the sketch's orientation (top of the page = north) unless the user says otherwise.
+- If a photo shows several floors, create one level per floor.
+
+EDITING
+- When you receive a current model and a request, return the whole updated model. Change only what the request needs, keep every other element (including ids) exactly as it was, and keep the plan valid: walls joined, openings inside walls, rooms closed, furniture inside rooms.
+- Reference images show a style, facade, material or layout the user likes: apply what fits (colours, window rhythm, roof type, materials, furniture) to the model.
+- If the request cannot be done in a plan model (for example a photoreal render), make the closest sensible change and say so in the summary.
+
+Write the summary for a non-technical user in one or two short sentences.`;
+
+async function claudeTool(key, model, messages, onUsage) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 9 * 60_000);
+  try {
+    const r = await fetch(`${process.env.ANTHROPIC_BASE_URL || "https://api.anthropic.com"}/v1/messages`, {
+      method: "POST", signal: ctrl.signal,
+      headers: { "x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json" },
+      body: JSON.stringify({
+        model, max_tokens: MAX_OUT, stream: true, system: SYSTEM, messages,
+        tools: [{ name: "save_building", description: "Save the complete building model.", input_schema: BUILDING_SCHEMA }],
+        tool_choice: { type: "tool", name: "save_building" },
+      }),
+    });
+    if (!r.ok) {
+      const body = await r.json().catch(() => ({}));
+      const msg = body?.error?.message || "";
+      if (r.status === 401) throw Object.assign(new Error("Anthropic rejected the API key."), { status: 401 });
+      if (/credit|balance|billing/i.test(msg)) throw Object.assign(new Error("The Anthropic account is out of credit."), { status: 402 });
+      if (r.status === 429 || r.status === 529) throw Object.assign(new Error("Claude is busy right now. Try again in a moment."), { status: 429 });
+      throw Object.assign(new Error(msg ? `Claude: ${msg.slice(0, 300)}` : "Claude couldn't complete this request."), { status: 502 });
+    }
+    // Read the event stream and collect the tool input as it arrives.
+    let json = "", usage = { input_tokens: 0, output_tokens: 0 }, stop = "", buf = "";
+    const dec = new TextDecoder();
+    for await (const chunk of r.body) {
+      buf += dec.decode(chunk, { stream: true });
+      let i;
+      while ((i = buf.indexOf("\n\n")) >= 0) {
+        const block = buf.slice(0, i); buf = buf.slice(i + 2);
+        const data = block.split("\n").filter(l => l.startsWith("data:")).map(l => l.slice(5).trim()).join("");
+        if (!data) continue;
+        let ev; try { ev = JSON.parse(data); } catch { continue; }
+        if (ev.type === "message_start") usage.input_tokens = ev.message?.usage?.input_tokens || 0;
+        else if (ev.type === "content_block_delta" && ev.delta?.type === "input_json_delta") json += ev.delta.partial_json;
+        else if (ev.type === "message_delta") { usage.output_tokens = ev.usage?.output_tokens || usage.output_tokens; stop = ev.delta?.stop_reason || stop; }
+        else if (ev.type === "error") throw Object.assign(new Error(ev.error?.message ? `Claude: ${ev.error.message.slice(0, 300)}` : "Claude stopped unexpectedly."), { status: 502 });
+      }
+    }
+    onUsage?.(usage);
+    if (stop === "max_tokens") throw Object.assign(new Error("This building is too large to draw in one go. Try one floor at a time."), { status: 422 });
+    try { return JSON.parse(json); } catch { throw Object.assign(new Error("Claude returned an incomplete drawing. Please try again."), { status: 502 }); }
+  } finally { clearTimeout(timer); }
+}
+
+// Jobs run in the background; the page polls for the result.
+const jobs = new Map();
+setInterval(() => { const cut = Date.now() - 30 * 60_000; for (const [id, j] of jobs) if (j.at < cut) jobs.delete(id); }, 5 * 60_000).unref();
+
+export function sketchRoutes(limit) {
+  const r = express.Router();
+
+  r.get("/info", (_req, res) => res.json({ ok: true, billing: billingOn, models: MODELS }));
+
+  r.post("/ai", limit(20, 60_000), express.json({ limit: "40mb" }), async (req, res) => {
+    const key = keyOf(req);
+    if (!key) return res.status(503).json({ error: "Drawing isn't available yet. Please try again soon." });
+    const b = req.body || {};
+    const prompt = typeof b.prompt === "string" ? b.prompt.trim().slice(0, 6000) : "";
+    const current = b.building && typeof b.building === "object" ? JSON.stringify(b.building) : "";
+    if (current.length > 400_000) return res.status(400).json({ error: "This project is too large." });
+    const images = (Array.isArray(b.images) ? b.images : []).slice(0, 8)
+      .map(i => ({ role: i?.role === "sketch" ? "sketch" : i?.role === "frame" ? "frame" : "reference", part: imgParts(i?.data) })).filter(i => i.part);
+    if (!prompt && !images.length) return res.status(400).json({ error: "Upload a sketch or describe what you want." });
+    const mode = current ? "edit" : "create";
+    const model = mode === "create" && images.some(i => i.role === "sketch") ? MODELS.create : b.quality === "best" ? MODELS.create : MODELS.edit;
+
+    const content = [];
+    images.forEach((im, n) => {
+      const label = im.role === "sketch" ? "The user's sketch / plan to convert:" : im.role === "frame" ? `Frame ${n + 1} from the user's reference video:` : `Reference image ${n + 1} (style or design the user likes):`;
+      content.push({ type: "text", text: label }, { type: "image", source: { type: "base64", ...im.part } });
+    });
+    const history = (Array.isArray(b.history) ? b.history : []).slice(-6).map(h => `- ${String(h).slice(0, 300)}`).join("\n");
+    if (current) content.push({ type: "text", text: `Current building model:\n${current}` });
+    if (history) content.push({ type: "text", text: `Earlier requests in this project (already applied):\n${history}` });
+    content.push({ type: "text", text: mode === "create"
+      ? `Create the building model.${prompt ? ` The user says: ${prompt}` : " Convert the sketch into a proper measured plan."}`
+      : `Apply this change to the current model: ${prompt || "Use the reference images to restyle the design."}` });
+
+    let paid = null;
+    if (billingOn) {
+      const inputGuess = 4000 + Math.ceil(current.length / 3) + images.length * 1800;
+      paid = await charge(req, res, claudeHoldUSD(model, 20000, inputGuess), `Sketcheaze ${mode}: ${(prompt || "sketch").slice(0, 80)}`);
+      if (!paid) return;
+    }
+    const id = randomUUID();
+    const job = { status: "processing", at: Date.now(), owner: paid?.user?.id || null };
+    jobs.set(id, job);
+    res.json({ id, charged: paid?.price ?? null });
+    let usage = null;
+    try {
+      const out = await claudeTool(key, model, [{ role: "user", content }], u => { usage = u; });
+      if (paid) await settle(paid.ledger, claudeCostUSD(model, usage));
+      if (!out?.building || !Array.isArray(out.building.walls)) throw Object.assign(new Error("Claude didn't return a plan. Try again with a clearer photo or description."), { status: 502 });
+      Object.assign(job, { status: "success", result: { building: out.building, summary: String(out.summary || "").slice(0, 600), assumptions: (Array.isArray(out.assumptions) ? out.assumptions : []).slice(0, 8).map(s => String(s).slice(0, 300)) } });
+    } catch (e) {
+      if (paid) await refund(paid.ledger);
+      console.error("sketch ai:", e.message);
+      Object.assign(job, { status: "error", error: billingOn && [401, 402].includes(e.status) ? "Drawing is temporarily unavailable. You were not charged." : `${e.message}${billingOn ? " You were not charged." : ""}` });
+    }
+  });
+
+  r.get("/ai/:id", limit(240, 60_000), async (req, res) => {
+    const job = jobs.get(req.params.id);
+    if (!job) return res.status(404).json({ status: "error", error: "This request expired. Please try again." });
+    if (job.owner && billingOn) { const u = await userOf(req); if (!u || u.id !== job.owner) return res.status(404).json({ status: "error", error: "Not found." }); }
+    if (job.status === "processing") return res.json({ status: "processing", seconds: Math.round((Date.now() - job.at) / 1000) });
+    res.json(job.status === "success" ? { status: "success", ...job.result } : { status: "error", error: job.error });
+  });
+
+  return r;
+}

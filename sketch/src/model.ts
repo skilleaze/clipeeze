@@ -1,0 +1,243 @@
+// The building model: the single source of truth for the 2D plan, the 3D view and every export.
+// Units are metres. Plan coordinates: x to the east (right), y to the north (up on the drawing).
+
+export type Pt = [number, number]
+
+export interface Level { id: string; name: string; elevation: number; height: number }
+export interface Wall {
+  id: string; level: string; a: Pt; b: Pt; thickness: number; height?: number
+  exterior?: boolean; material?: string
+}
+export type OpeningType = 'door' | 'double-door' | 'sliding-door' | 'garage-door' | 'window' | 'opening'
+export interface Opening {
+  id: string; wall: string; type: OpeningType
+  /** Distance along the wall from point a to the centre of the opening. */
+  at: number; width: number; height: number; sill: number
+  /** Which side of the wall (looking from a to b) the door leaf swings into. */
+  swing?: 'left' | 'right'
+  /** Which end of the opening the hinge is on: the end nearer a ("start") or b ("end"). */
+  hinge?: 'start' | 'end'
+}
+export interface Room { id: string; level: string; name: string; polygon: Pt[]; floor?: string }
+export interface Furniture { id: string; level: string; type: string; x: number; y: number; w: number; d: number; h?: number; rotation?: number }
+export interface Roof { type: 'flat' | 'gable' | 'hip' | 'none'; pitch: number; overhang: number; ridge?: 'x' | 'y'; material?: string; outline?: Pt[] }
+export interface Materials { exteriorWall: string; interiorWall: string; floor: string; roof: string; frame: string; glass: string; door: string; ground: string }
+export interface Building {
+  name: string; client?: string; address?: string; notes?: string[]
+  levels: Level[]; walls: Wall[]; openings: Opening[]; rooms: Room[]; furniture: Furniture[]
+  roof: Roof; materials: Materials
+}
+
+export const DEFAULT_MATERIALS: Materials = {
+  exteriorWall: '#ece7df', interiorWall: '#f6f4f0', floor: '#c9a27c', roof: '#4a4f57',
+  frame: '#2b2f36', glass: '#9fc4d8', door: '#8a5a3b', ground: '#8fae6b',
+}
+
+const num = (v: unknown, d: number, lo = -1e4, hi = 1e4) => { const n = Number(v); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d }
+const str = (v: unknown, d = '') => typeof v === 'string' ? v.slice(0, 120) : d
+const color = (v: unknown, d: string) => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v.toLowerCase() : d
+const pt = (v: unknown): Pt | null => Array.isArray(v) && v.length >= 2 && v.every(n => Number.isFinite(Number(n))) ? [round(num(v[0], 0)), round(num(v[1], 0))] : null
+export const round = (n: number, p = 1000) => Math.round(n * p) / p
+
+const OPENING_TYPES: OpeningType[] = ['door', 'double-door', 'sliding-door', 'garage-door', 'window', 'opening']
+
+/** Makes any model (from Claude or a saved file) safe and complete. */
+export function normalize(input: unknown): Building {
+  const m = (input && typeof input === 'object' ? input : {}) as Record<string, any>
+  const ids = new Set<string>()
+  const uid = (v: unknown, prefix: string) => {
+    let id = typeof v === 'string' && /^[\w-]{1,40}$/.test(v) ? v : ''
+    if (!id || ids.has(id)) { let i = ids.size + 1; while (ids.has(`${prefix}${i}`)) i++; id = `${prefix}${i}` }
+    ids.add(id); return id
+  }
+  let levels: Level[] = (Array.isArray(m.levels) ? m.levels : []).slice(0, 8).map((l: any, i: number) => ({
+    id: uid(l?.id, 'L'), name: str(l?.name, i === 0 ? 'Ground Floor' : `Level ${i + 1}`),
+    elevation: num(l?.elevation, i * 3.2, -10, 100), height: num(l?.height, 3, 2.2, 10),
+  }))
+  if (!levels.length) levels = [{ id: uid('L1', 'L'), name: 'Ground Floor', elevation: 0, height: 3 }]
+  const levelIds = new Set(levels.map(l => l.id))
+  const lvl = (v: unknown) => typeof v === 'string' && levelIds.has(v) ? v : levels[0].id
+
+  const walls: Wall[] = []
+  for (const w of (Array.isArray(m.walls) ? m.walls : []).slice(0, 2000)) {
+    const a = pt(w?.a), b = pt(w?.b)
+    if (!a || !b || Math.hypot(b[0] - a[0], b[1] - a[1]) < 0.05) continue
+    walls.push({
+      id: uid(w?.id, 'W'), level: lvl(w?.level), a, b, thickness: round(num(w?.thickness, 0.15, 0.05, 1.5)),
+      height: w?.height == null ? undefined : num(w.height, 3, 0.3, 12), exterior: !!w?.exterior,
+      material: w?.material ? color(w.material, '') || undefined : undefined,
+    })
+  }
+  const wallById = new Map(walls.map(w => [w.id, w]))
+  const openings: Opening[] = []
+  for (const o of (Array.isArray(m.openings) ? m.openings : []).slice(0, 2000)) {
+    const w = wallById.get(o?.wall); if (!w) continue
+    const len = wallLength(w)
+    const type: OpeningType = OPENING_TYPES.includes(o?.type) ? o.type : 'door'
+    const isWin = type === 'window'
+    const width = num(o?.width, isWin ? 1.2 : 0.9, 0.3, Math.max(0.3, len - 0.1))
+    const height = num(o?.height, isWin ? 1.3 : 2.1, 0.3, 6)
+    const sill = isWin ? num(o?.sill, 0.9, 0, 5) : 0
+    const at = num(o?.at, len / 2, width / 2, Math.max(width / 2, len - width / 2))
+    openings.push({
+      id: uid(o?.id, 'O'), wall: w.id, type, at: round(at), width: round(width), height: round(height), sill: round(sill),
+      swing: o?.swing === 'right' ? 'right' : 'left', hinge: o?.hinge === 'end' ? 'end' : 'start',
+    })
+  }
+  const rooms: Room[] = []
+  for (const r of (Array.isArray(m.rooms) ? m.rooms : []).slice(0, 300)) {
+    const poly = (Array.isArray(r?.polygon) ? r.polygon : []).map(pt).filter(Boolean) as Pt[]
+    if (poly.length < 3) continue
+    rooms.push({ id: uid(r?.id, 'R'), level: lvl(r?.level), name: str(r?.name, 'Room'), polygon: poly, floor: r?.floor ? color(r.floor, '') || undefined : undefined })
+  }
+  const furniture: Furniture[] = []
+  for (const f of (Array.isArray(m.furniture) ? m.furniture : []).slice(0, 1000)) {
+    furniture.push({
+      id: uid(f?.id, 'F'), level: lvl(f?.level), type: str(f?.type, 'box').toLowerCase(),
+      x: round(num(f?.x, 0)), y: round(num(f?.y, 0)), w: round(num(f?.w, 1, 0.1, 30)), d: round(num(f?.d, 1, 0.1, 30)),
+      h: f?.h == null ? undefined : round(num(f.h, 0.8, 0.02, 10)), rotation: round(num(f?.rotation, 0, -360, 360)),
+    })
+  }
+  const r = m.roof || {}
+  const roofType = ['flat', 'gable', 'hip', 'none'].includes(r.type) ? r.type : 'flat'
+  const outline = (Array.isArray(r.outline) ? r.outline : []).map(pt).filter(Boolean) as Pt[]
+  const mats = m.materials || {}
+  return {
+    name: str(m.name, 'Untitled project'), client: str(m.client) || undefined, address: str(m.address) || undefined,
+    notes: (Array.isArray(m.notes) ? m.notes : []).filter((n: unknown) => typeof n === 'string').slice(0, 20).map((n: string) => n.slice(0, 300)),
+    levels, walls, openings, rooms, furniture,
+    roof: { type: roofType, pitch: num(r.pitch, roofType === 'flat' ? 0 : 30, 0, 60), overhang: num(r.overhang, roofType === 'flat' ? 0.3 : 0.6, 0, 3), ridge: r.ridge === 'y' ? 'y' : r.ridge === 'x' ? 'x' : undefined, material: r.material ? color(r.material, '') || undefined : undefined, outline: outline.length >= 3 ? outline : undefined },
+    materials: Object.fromEntries(Object.entries(DEFAULT_MATERIALS).map(([k, d]) => [k, color(mats[k], d)])) as unknown as Materials,
+  }
+}
+
+// ---- geometry ----
+export const wallLength = (w: Wall) => Math.hypot(w.b[0] - w.a[0], w.b[1] - w.a[1])
+export const wallDir = (w: Wall): Pt => { const l = wallLength(w) || 1; return [(w.b[0] - w.a[0]) / l, (w.b[1] - w.a[1]) / l] }
+/** Unit normal pointing to the left of a→b. */
+export const wallNormal = (w: Wall): Pt => { const [dx, dy] = wallDir(w); return [-dy, dx] }
+export const levelOf = (b: Building, id: string) => b.levels.find(l => l.id === id) || b.levels[0]
+export const wallHeight = (b: Building, w: Wall) => w.height ?? levelOf(b, w.level).height
+
+export function polygonArea(p: Pt[]) {
+  let s = 0
+  for (let i = 0; i < p.length; i++) { const [x1, y1] = p[i], [x2, y2] = p[(i + 1) % p.length]; s += x1 * y2 - x2 * y1 }
+  return s / 2
+}
+export function centroid(p: Pt[]): Pt {
+  const a = polygonArea(p)
+  if (Math.abs(a) < 1e-9) return [p.reduce((s, q) => s + q[0], 0) / p.length, p.reduce((s, q) => s + q[1], 0) / p.length]
+  let cx = 0, cy = 0
+  for (let i = 0; i < p.length; i++) { const [x1, y1] = p[i], [x2, y2] = p[(i + 1) % p.length]; const f = x1 * y2 - x2 * y1; cx += (x1 + x2) * f; cy += (y1 + y2) * f }
+  return [cx / (6 * a), cy / (6 * a)]
+}
+export function pointInPolygon([x, y]: Pt, p: Pt[]) {
+  let inside = false
+  for (let i = 0, j = p.length - 1; i < p.length; j = i++) {
+    const [xi, yi] = p[i], [xj, yj] = p[j]
+    if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside
+  }
+  return inside
+}
+/** A point inside the polygon that is good for a label (centroid, or the best interior sample). */
+export function labelPoint(p: Pt[]): Pt {
+  const c = centroid(p)
+  if (pointInPolygon(c, p)) return c
+  const xs = p.map(q => q[0]), ys = p.map(q => q[1])
+  let best: Pt = c, bestD = -1
+  for (let i = 1; i < 12; i++) for (let j = 1; j < 12; j++) {
+    const q: Pt = [Math.min(...xs) + (Math.max(...xs) - Math.min(...xs)) * i / 12, Math.min(...ys) + (Math.max(...ys) - Math.min(...ys)) * j / 12]
+    if (!pointInPolygon(q, p)) continue
+    const d = Math.min(...p.map((a, k) => segDist(q, a, p[(k + 1) % p.length])))
+    if (d > bestD) { bestD = d; best = q }
+  }
+  return best
+}
+export function segDist(p: Pt, a: Pt, b: Pt) {
+  const dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy
+  const t = l2 ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2)) : 0
+  return Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy)
+}
+const near = (a: Pt, b: Pt, e = 0.02) => Math.abs(a[0] - b[0]) < e && Math.abs(a[1] - b[1]) < e
+
+/** True when another wall on the same level touches this point (end or middle). */
+export function isJoined(b: Building, w: Wall, p: Pt) {
+  return b.walls.some(o => o !== w && o.level === w.level && (near(o.a, p) || near(o.b, p) || segDist(p, o.a, o.b) < o.thickness / 2 + 0.01))
+}
+
+/** Net (inside-face) polygon of a room: each edge moves inward by half the thickness of the wall it runs along. */
+export function netPolygon(b: Building, room: Room): Pt[] {
+  const p = polygonArea(room.polygon) < 0 ? [...room.polygon].reverse() : room.polygon // counter-clockwise
+  const walls = b.walls.filter(w => w.level === room.level)
+  const n = p.length
+  const lines: { p: Pt; d: Pt }[] = []
+  for (let i = 0; i < n; i++) {
+    const a = p[i], c = p[(i + 1) % n]
+    const len = Math.hypot(c[0] - a[0], c[1] - a[1]) || 1
+    const d: Pt = [(c[0] - a[0]) / len, (c[1] - a[1]) / len]
+    const inward: Pt = [-d[1], d[0]] // left of a CCW edge is inside
+    const mid: Pt = [(a[0] + c[0]) / 2, (a[1] + c[1]) / 2]
+    let t = 0
+    for (const w of walls) {
+      const wd = wallDir(w)
+      if (Math.abs(wd[0] * d[1] - wd[1] * d[0]) > 0.05) continue
+      if (segDist(mid, w.a, w.b) < 0.05) { t = Math.max(t, w.thickness / 2) }
+    }
+    lines.push({ p: [a[0] + inward[0] * t, a[1] + inward[1] * t], d })
+  }
+  const out: Pt[] = []
+  for (let i = 0; i < n; i++) {
+    const l1 = lines[(i + n - 1) % n], l2 = lines[i]
+    const den = l1.d[0] * l2.d[1] - l1.d[1] * l2.d[0]
+    if (Math.abs(den) < 1e-6) { out.push(l2.p); continue }
+    const s = ((l2.p[0] - l1.p[0]) * l2.d[1] - (l2.p[1] - l1.p[1]) * l2.d[0]) / den
+    out.push([l1.p[0] + l1.d[0] * s, l1.p[1] + l1.d[1] * s])
+  }
+  return out
+}
+
+export function bounds(pts: Pt[]) {
+  if (!pts.length) return { minX: 0, minY: 0, maxX: 10, maxY: 10 }
+  return { minX: Math.min(...pts.map(p => p[0])), minY: Math.min(...pts.map(p => p[1])), maxX: Math.max(...pts.map(p => p[0])), maxY: Math.max(...pts.map(p => p[1])) }
+}
+export function wallCorners(w: Wall): Pt[] {
+  const [nx, ny] = wallNormal(w), t = w.thickness / 2
+  return [[w.a[0] + nx * t, w.a[1] + ny * t], [w.b[0] + nx * t, w.b[1] + ny * t], [w.b[0] - nx * t, w.b[1] - ny * t], [w.a[0] - nx * t, w.a[1] - ny * t]]
+}
+export function buildingBounds(b: Building, level?: string) {
+  const walls = b.walls.filter(w => !level || w.level === level)
+  return bounds(walls.flatMap(wallCorners))
+}
+
+/** Change a wall's length by moving its b end, dragging every wall joined at that end along with it. */
+export function setWallLength(b: Building, wallId: string, length: number): Building {
+  const w = b.walls.find(x => x.id === wallId); if (!w || length < 0.2) return b
+  const d = wallDir(w)
+  const nb: Pt = [round(w.a[0] + d[0] * length), round(w.a[1] + d[1] * length)]
+  const dx = nb[0] - w.b[0], dy = nb[1] - w.b[1]
+  const old = w.b
+  // Everything on the far side of the moved end shifts with it, so rooms and parallel walls stay square.
+  const axis = Math.abs(d[0]) > Math.abs(d[1]) ? 0 : 1
+  const cut = old[axis], dir = Math.sign(axis === 0 ? d[0] : d[1]) || 1
+  const beyond = (p: Pt) => (p[axis] - cut) * dir > -0.01
+  const axisAligned = Math.abs(d[0]) < 0.001 || Math.abs(d[1]) < 0.001
+  const move = (p: Pt): Pt => [round(p[0] + dx), round(p[1] + dy)]
+  const shift = (p: Pt): Pt => axisAligned ? (beyond(p) ? move(p) : p) : (near(p, old) ? move(p) : p)
+  const walls = b.walls.map(x => x.level !== w.level ? x : x.id === w.id ? { ...x, b: nb } : { ...x, a: shift(x.a), b: shift(x.b) })
+  const rooms = b.rooms.map(r => r.level !== w.level ? r : { ...r, polygon: r.polygon.map(shift) })
+  const furniture = axisAligned ? b.furniture.map(f => f.level !== w.level ? f : beyond([f.x, f.y]) ? { ...f, x: round(f.x + dx), y: round(f.y + dy) } : f) : b.furniture
+  const roof = b.roof.outline ? { ...b.roof, outline: b.roof.outline.map(shift) } : b.roof
+  // Keep openings at the same distance from each wall's start.
+  return clampOpenings({ ...b, walls, rooms, furniture, roof })
+}
+export function clampOpenings(b: Building): Building {
+  const byId = new Map(b.walls.map(w => [w.id, w]))
+  return { ...b, openings: b.openings.filter(o => byId.has(o.wall)).map(o => {
+    const len = wallLength(byId.get(o.wall)!)
+    const width = Math.min(o.width, Math.max(0.3, len - 0.1))
+    return { ...o, width, at: round(Math.min(Math.max(o.at, width / 2), len - width / 2)) }
+  }) }
+}
+
+export const fmt = (m: number) => m.toFixed(2)
+export const area = (m2: number) => `${m2.toFixed(1)} m²`

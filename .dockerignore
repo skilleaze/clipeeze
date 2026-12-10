@@ -3,3 +3,5 @@ web/node_modules
 web/dist
 .git
 scripts/runware-contracts.json
+sketch/node_modules
+sketch/dist
