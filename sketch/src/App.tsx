@@ -8,13 +8,8 @@ import { SAMPLE_VILLA } from './sample'
 import Editor from './Editor'
 import type { Start } from './Editor'
 
-export function Logo({ size = 30 }: { size?: number }) {
-  return (
-    <span className="logo">
-      <svg width={size} height={size} viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#1d2027" /><path d="M16 46 L32 16 L48 46 Z" fill="none" stroke="#f2b84b" strokeWidth="5" strokeLinejoin="round" /><path d="M24 46 L40 46" stroke="#fff" strokeWidth="4" strokeLinecap="round" /></svg>
-      <b>Sketcheaze</b>
-    </span>
-  )
+export function Logo() {
+  return <span className="logo"><img src="./brand/sketcheaze-logo-dark-text.svg" alt="Sketcheaze" /></span>
 }
 
 export default function App() {
@@ -91,8 +86,8 @@ function Home({ projects, onCreate, onSample, onOpen, onDelete, onError }: {
     <main className="home">
       <section className="hero">
         <div className="hero-copy">
-          <span className="eyebrow">For architects, engineers and home owners</span>
-          <h1>From a rough sketch to a measured plan and a 3D model you can walk through.</h1>
+          <span className="eyebrow">✦ For architects, engineers and home owners</span>
+          <h1>From a rough sketch to a measured plan and a <em>3D model</em> you can walk through.</h1>
           <p>Upload a photo of your sketch. Sketcheaze draws a proper floor plan with dimensions, builds the 3D model, and lets you change anything just by asking. Download for AutoCAD and SketchUp.</p>
         </div>
         <div className={drag ? 'drop on' : 'drop'}

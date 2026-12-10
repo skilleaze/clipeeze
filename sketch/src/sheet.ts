@@ -123,7 +123,7 @@ function titleBlock(b: Building, title: string, scale: number, opts: SheetOpts) 
   const noteText = notes.map((t, i) => `<text x="${x + 4}" y="${y + 120 + i * 4.2}" font-size="2.1" fill="#4a505a">${esc(`• ${t.length > 52 ? t.slice(0, 50) + '…' : t}`)}</text>`).join('')
   return `<g>
 <rect x="${x}" y="${y}" width="${TB}" height="${h}" fill="#ffffff" stroke="#1d2027" stroke-width="0.5"/>
-<g transform="translate(${x + 4} ${y + 6})"><rect width="9" height="9" rx="2" fill="#1d2027"/><path d="M2.2 6.8 L4.5 2.2 L6.8 6.8 Z" fill="none" stroke="#f2b84b" stroke-width="0.8"/><text x="12" y="6.6" font-size="5" font-weight="700" fill="#1d2027">Sketcheaze</text></g>
+<g transform="translate(${x + 4} ${y + 5})"><rect width="10" height="10" rx="2.5" fill="#161C2B"/><path d="M2.4 3.6 L5 2.2 L7.6 3.6 M2.4 3.6 V6.4 L5 7.8 L7.6 6.4 V3.6 M2.4 3.6 L5 5 L7.6 3.6 M5 5 V7.8" fill="none" stroke="#F4EFE6" stroke-width="0.45" stroke-linejoin="round"/><path d="M2.4 3.6 L5 2.2 L7.6 3.6" fill="none" stroke="#C9A35E" stroke-width="0.6" stroke-linejoin="round"/><text x="13" y="7.3" font-size="5" font-weight="700" fill="#0E1119">Sketch<tspan fill="#B98A45">eaze</tspan></text></g>
 ${row(y + 20, 'Project', trim(b.name, 26), 4)}
 ${row(y + 35, 'Drawing', trim(title, 30))}
 ${row(y + 50, 'Scale', `1:${scale} @ A3`)}
