@@ -15,10 +15,21 @@ const ADMINS = (process.env.ADMIN_EMAILS || "").split(",").map(s => s.trim().toL
 function envKey(name) { const v = (process.env[name] || "").trim(); return /^paste|^<|^$/i.test(v) ? "" : v; }
 export const platform = {
   runware: envKey("RUNWARE_API_KEY"),
-  anthropic: envKey("ANTHROPIC_API_KEY"),
+  anthropic: envKey("ANTHROPIC_API_KEY") || envKey("ANTHROPIC_API_KEY_BACKUP"),
+  anthropicBackup: envKey("ANTHROPIC_API_KEY") ? envKey("ANTHROPIC_API_KEY_BACKUP") : "",
   cfAccount: process.env.CF_ACCOUNT_ID || "",
   cfToken: process.env.CF_API_TOKEN || "",
 };
+// If the main Anthropic key is rejected, out of credit or rate-limited, try the backup key once.
+const FAILOVER = new Set([401, 402, 403, 429, 529]);
+export async function withAnthropicBackup(key, run) {
+  try { return await run(key); }
+  catch (e) {
+    if (!platform.anthropicBackup || key !== platform.anthropic || !FAILOVER.has(e.status)) throw e;
+    console.error(`anthropic: main key failed (${e.status}: ${e.message}); retrying with backup key`);
+    return run(platform.anthropicBackup);
+  }
+}
 const DODO_KEY = envKey("DODO_API_KEY");
 const DODO_WEBHOOK = envKey("DODO_WEBHOOK_SECRET");
 const DODO_BASE = process.env.DODO_MODE === "live" ? "https://live.dodopayments.com" : "https://test.dodopayments.com";
@@ -421,6 +432,20 @@ export function billingRoutes(limit) {
     if (!Number.isFinite(price) || price < 1 || price > 1000 || !Number.isInteger(bonus) || bonus < 0 || bonus > 100) return res.status(400).json({ error: "Check the plan." });
     try { await rpc("cz_admin_plan", { p_price_cents: Math.round(price * 100), p_bonus_pct: bonus, p_required: required }); res.json({ ok: true }); }
     catch (e) { console.error(e.message); res.status(502).json({ error: "Couldn't save." }); }
+  });
+  // Checks the main and backup Anthropic keys without spending anything (lists models).
+  r.get("/admin/anthropic", limit(20, 60_000), admin, async (_req, res) => {
+    const base = process.env.ANTHROPIC_BASE_URL || "https://api.anthropic.com";
+    const check = async key => {
+      if (!key) return { set: false };
+      try {
+        const r = await fetch(`${base}/v1/models?limit=1`, { headers: { "x-api-key": key, "anthropic-version": "2023-06-01" } });
+        const b = await r.json().catch(() => ({}));
+        return { set: true, ok: r.ok, status: r.status, error: r.ok ? undefined : (b?.error?.message || "").slice(0, 200), ends: key.slice(-4) };
+      } catch (e) { return { set: true, ok: false, error: e.message }; }
+    };
+    const mainRaw = (process.env.ANTHROPIC_API_KEY || "").trim();
+    res.json({ main: await check(mainRaw && platform.anthropic === mainRaw ? mainRaw : ""), backup: await check(platform.anthropicBackup || (platform.anthropic !== mainRaw ? platform.anthropic : "")) });
   });
   // Complimentary: membership free for life and generations charged at zero (still logged at real cost).
   r.post("/admin/complimentary", limit(30, 60_000), admin, async (req, res) => {

@@ -3,7 +3,7 @@
 import express from "express";
 import { randomUUID } from "node:crypto";
 import { renderAvailable, renderMotion, renderPoster } from "./render.mjs";
-import { billingOn, platform, charge, settle, refund, claudeCostUSD, claudeHoldUSD } from "./billing.mjs";
+import { billingOn, platform, charge, settle, refund, claudeCostUSD, claudeHoldUSD, withAnthropicBackup } from "./billing.mjs";
 export const PLATFORM_CLAUDE = billingOn;
 
 export const DESIGN_MODELS = { sonnet: "claude-sonnet-5-5", opus: "claude-opus-5-5", haiku: "claude-haiku-5-5" };
@@ -13,7 +13,9 @@ export const MOTION_SIZES = { "1:1": [720, 720], "4:5": [720, 900], "9:16": [720
 const keyOf = req => { if (billingOn) return platform.anthropic || null; const k = req.get("x-anthropic-key")?.trim(); return k && /^sk-ant-[A-Za-z0-9_\-]{20,300}$/.test(k) ? k : null; };
 const imgParts = uri => { const m = /^data:(image\/(?:png|jpe?g|webp|gif));base64,([A-Za-z0-9+/=]+)$/.exec(uri || ""); return m ? { media_type: m[1].replace("jpg", "jpeg"), data: m[2] } : null; };
 
-export async function callClaude(key, model, system, messages, maxTokens = 16000, onUsage) {
+export const callClaude = (key, model, system, messages, maxTokens = 16000, onUsage) =>
+  withAnthropicBackup(key, k => callClaudeOnce(k, model, system, messages, maxTokens, onUsage));
+async function callClaudeOnce(key, model, system, messages, maxTokens = 16000, onUsage) {
   const r = await fetch("https://api.anthropic.com/v1/messages", {
     method: "POST",
     headers: { "x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json" },

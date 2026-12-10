@@ -75,7 +75,7 @@ Downloads: PDF (all floors), DXF (AutoCAD, metres, layered), DAE (SketchUp: File
 
 - Everything is drawn from one building model (`sketch/src/model.ts`); Claude returns that model
   through a forced tool call in `server/sketch.mjs` (`POST /api/sketch/ai`, then poll `GET /api/sketch/ai/:id`).
-- Billing, sign-in and credits are the shared Clipeazy wallet. Sketch → plan uses `SKETCH_MODEL_CREATE`
+- Billing, sign-in and credits are the shared Clipeazy wallet. Set `ANTHROPIC_API_KEY_BACKUP` for a second key: any Claude call whose main key is rejected, out of credit or rate-limited is retried once with it (admins can check both at `/api/billing/admin/anthropic`). Sketch → plan uses `SKETCH_MODEL_CREATE`
   (default claude-opus-5-5); edits use `SKETCH_MODEL_EDIT` (default claude-sonnet-5-5).
 - Served on the hosts in `SKETCH_HOSTS` (default `sketcheaze.com,www.sketcheaze.com`) and at `/sketch/` on any host.
   Add the domain to Supabase Auth redirect URLs. Payments started there return there (`EXTRA_PUBLIC_URLS`).

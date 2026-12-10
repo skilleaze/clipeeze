@@ -3,7 +3,7 @@
 // Charged through the shared Clipeazy wallet like every other studio feature.
 import express from "express";
 import { randomUUID } from "node:crypto";
-import { billingOn, platform, charge, settle, refund, claudeCostUSD, claudeHoldUSD, userOf } from "./billing.mjs";
+import { billingOn, platform, charge, settle, refund, claudeCostUSD, claudeHoldUSD, userOf, withAnthropicBackup } from "./billing.mjs";
 
 const MODELS = {
   create: process.env.SKETCH_MODEL_CREATE || "claude-opus-5-5",
@@ -101,9 +101,9 @@ async function claudeTool(key, model, messages, onUsage) {
     if (!r.ok) {
       const body = await r.json().catch(() => ({}));
       const msg = body?.error?.message || "";
-      if (r.status === 401) throw Object.assign(new Error("Anthropic rejected the API key."), { status: 401 });
+      if (r.status === 401 || r.status === 403) throw Object.assign(new Error(`Anthropic rejected the API key (${r.status}${msg ? `: ${msg.slice(0, 120)}` : ""}).`), { status: r.status });
       if (/credit|balance|billing/i.test(msg)) throw Object.assign(new Error("The Anthropic account is out of credit."), { status: 402 });
-      if (r.status === 429 || r.status === 529) throw Object.assign(new Error("Claude is busy right now. Try again in a moment."), { status: 429 });
+      if (r.status === 429 || r.status === 529) throw Object.assign(new Error("Claude is busy right now. Try again in a moment."), { status: r.status });
       throw Object.assign(new Error(msg ? `Claude: ${msg.slice(0, 300)}` : "Claude couldn't complete this request."), { status: 502 });
     }
     // Read the event stream and collect the tool input as it arrives.
@@ -175,7 +175,7 @@ export function sketchRoutes(limit) {
     res.json({ id, charged: paid?.price ?? null });
     let usage = null;
     try {
-      const out = await claudeTool(key, model, [{ role: "user", content }], u => { usage = u; });
+      const out = await withAnthropicBackup(key, k => claudeTool(k, model, [{ role: "user", content }], u => { usage = u; }));
       if (paid) await settle(paid.ledger, claudeCostUSD(model, usage));
       if (!out?.building || !Array.isArray(out.building.walls)) throw Object.assign(new Error("Claude didn't return a plan. Try again with a clearer photo or description."), { status: 502 });
       Object.assign(job, { status: "success", result: { building: out.building, summary: String(out.summary || "").slice(0, 600), assumptions: (Array.isArray(out.assumptions) ? out.assumptions : []).slice(0, 8).map(s => String(s).slice(0, 300)) } });
