@@ -356,3 +356,6 @@ button:disabled { opacity: .45; cursor: not-allowed; }
 .film-player .row { color: #fff; flex-wrap: wrap; }
 .film .verr { color: #ffb4a2; margin: 10px 0 0; }
 @media (max-width: 600px) { .film-actions { width: 100%; } .film-actions button { flex: 1; min-height: 44px; } }
+.modes.lightmodes { left: auto; right: 14px; }
+@media (max-width: 900px) { .modes.lightmodes { right: 10px; top: 10px; } .modes.lightmodes button { padding: 8px 10px; font-size: 12px; } }
+.pdfchip { display: inline-grid; place-items: center; width: 56px; height: 56px; border-radius: 10px; background: #fff; border: 1px solid var(--stone); font: 800 12px var(--display); color: var(--accent-text); }

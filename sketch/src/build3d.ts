@@ -4,6 +4,8 @@ import * as THREE from 'three'
 import type { Building, Furniture, Opening, Pt, Wall } from './model'
 import { buildingBounds, isJoined, levelOf, netPolygon, wallDir, wallHeight, wallLength } from './model'
 import { gaps, outsideSign } from './plan2d'
+import { finishMaterial, worldUVs } from './finishes'
+import { buildDetails, openingShape } from './details3d'
 
 export interface BuildOpts { roof?: boolean; furniture?: boolean; maxLevel?: number; ceilings?: boolean }
 
@@ -46,7 +48,7 @@ export function buildScene(b: Building, opts: BuildOpts = {}) {
   for (const r of b.rooms.filter(r => levelIds.has(r.level))) {
     const lv = levelOf(b, r.level)
     const shape = new THREE.Shape(r.polygon.map(p => new THREE.Vector2(p[0], p[1])))
-    const floor = new THREE.Mesh(new THREE.ShapeGeometry(shape), mat(r.floor || M.floor, { rough: 0.7 }))
+    const floor = new THREE.Mesh(new THREE.ShapeGeometry(shape), finishMaterial(b.finishes.floor ?? 'wood', r.floor || M.floor))
     floor.geometry.rotateX(-Math.PI / 2)
     floor.position.y = lv.elevation + 0.005
     floor.receiveShadow = true; floor.name = `Floor ${r.name}`
@@ -65,7 +67,7 @@ export function buildScene(b: Building, opts: BuildOpts = {}) {
   for (const [i, lv] of levels.entries()) {
     const bb = buildingBounds(b, lv.id)
     if (!isFinite(bb.minX)) continue
-    const slab = planBox([(bb.minX + bb.maxX) / 2, (bb.minY + bb.maxY) / 2], [1, 0], bb.maxX - bb.minX + (i ? 0 : 0.4), bb.maxY - bb.minY + (i ? 0 : 0.4), lv.elevation - (i ? 0.25 : 0.35), lv.elevation, mat(i ? '#d9d6d0' : '#cfcac2'), i ? `Slab ${lv.name}` : 'Plinth')
+    const slab = planBox([(bb.minX + bb.maxX) / 2, (bb.minY + bb.maxY) / 2], [1, 0], bb.maxX - bb.minX + (i ? 0.1 : 0.4), bb.maxY - bb.minY + (i ? 0.1 : 0.4), i ? lv.elevation - 0.25 : Math.min(lv.elevation - 0.35, -0.02), lv.elevation, i ? finishMaterial('smooth', '#f4f1ea') : finishMaterial('granite', '#8b8781'), i ? `Slab ${lv.name}` : 'Plinth')
     slab.castShadow = false
     root.add(slab)
   }
@@ -73,6 +75,8 @@ export function buildScene(b: Building, opts: BuildOpts = {}) {
   if (opts.roof !== false && b.roof.type !== 'none' && (opts.maxLevel == null || opts.maxLevel >= b.levels.length - 1)) {
     const roof = buildRoof(b); if (roof) root.add(roof)
   }
+  if (b.details?.length) buildDetails(b, root, levelIds, opts.roof !== false)
+  worldUVs(root)
   return { root, solids }
 }
 
@@ -82,10 +86,11 @@ function buildWall(b: Building, w: Wall, solids: WallSolid[]) {
   const d = wallDir(w), len = wallLength(w), t = w.thickness, ht = t / 2
   const ext0 = isJoined(b, w, w.a) ? ht : 0, ext1 = isJoined(b, w, w.b) ? ht : 0
   const M = b.materials
-  const inner = mat(M.interiorWall)
-  let materials: THREE.Material | THREE.Material[] = mat(w.material || (w.exterior ? M.exteriorWall : M.interiorWall))
+  const inner = finishMaterial('smooth', M.interiorWall)
+  const outFinish = w.finish ?? b.finishes.exteriorWall ?? 'plaster'
+  let materials: THREE.Material | THREE.Material[] = w.exterior ? finishMaterial(outFinish, w.material || (w.finish ? undefined : M.exteriorWall)) : finishMaterial(w.finish ?? 'smooth', w.material || M.interiorWall)
   if (w.exterior) {
-    const outer = mat(w.material || M.exteriorWall)
+    const outer = materials as THREE.Material
     // Box faces: +x, -x, +y, -y, +z, -z. Local -z is the plan's left normal.
     const outLeft = outsideSign(b, w) > 0
     materials = [outer, outer, outer, outer, outLeft ? inner : outer, outLeft ? outer : inner]
@@ -101,6 +106,7 @@ function buildWall(b: Building, w: Wall, solids: WallSolid[]) {
     piece(s, gs, 0, H, true)
     if (o.type === 'window') { piece(gs, ge, 0, o.sill, true); piece(gs, ge, o.sill + o.height, H, false) }
     else piece(gs, ge, o.height, H, false)
+    if (o.arch) g.add(archFill(w, o, z0, materials))
     if (o.type === 'window' || o.type === 'garage-door') solids.push({ a: at(gs), b: at(ge), t, level: w.level })
     g.add(buildOpening(b, w, o, z0))
     s = Math.max(s, ge)
@@ -109,47 +115,79 @@ function buildWall(b: Building, w: Wall, solids: WallSolid[]) {
   return g
 }
 
+/** Local frame on a wall: u along a→b from a, v absolute height, n across (left normal). */
+function wallFrame(w: Wall) {
+  const d = wallDir(w)
+  const ex = new THREE.Vector3(d[0], 0, -d[1]), ey = new THREE.Vector3(0, 1, 0), ez = new THREE.Vector3().crossVectors(ex, ey)
+  const m = new THREE.Matrix4().makeBasis(ex, ey, ez); m.setPosition(w.a[0], 0, -w.a[1])
+  // ez is the plan's right normal: across = −(left-normal offset).
+  return m
+}
+function shapeMesh(shape: THREE.Shape, depth: number, material: THREE.Material | THREE.Material[], m: THREE.Matrix4, u: number, v: number, n: number, name: string) {
+  const geo = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false, curveSegments: 24 })
+  geo.translate(u, v, n)
+  const mesh = new THREE.Mesh(geo, material); mesh.applyMatrix4(m); mesh.castShadow = true; mesh.receiveShadow = true; mesh.name = name
+  return mesh
+}
+/** Wall between the arched head and the square top of an arched opening. */
+function archFill(w: Wall, o: Opening, z0: number, material: THREE.Material | THREE.Material[]) {
+  const r = o.width / 2, top = z0 + o.sill + o.height, spring = top - r
+  const s = new THREE.Shape(); s.moveTo(-r, 0); s.lineTo(-r, r); s.lineTo(r, r); s.lineTo(r, 0); s.absarc(0, 0, r, 0, Math.PI, false)
+  return shapeMesh(s, w.thickness, material, wallFrame(w), o.at, spring, -w.thickness / 2, `Wall ${w.id} arch`)
+}
+
 function buildOpening(b: Building, w: Wall, o: Opening, z0: number) {
   const g = new THREE.Group(); g.name = `${o.type} ${o.id}`
   const d = wallDir(w), n: Pt = [-d[1], d[0]], t = w.thickness
   const M = b.materials
-  const frame = mat(M.frame, { rough: 0.5, metal: 0.3 })
-  const glass = mat(M.glass, { opacity: 0.35, rough: 0.05, metal: 0.1 })
+  const frameMat = finishMaterial(b.finishes.frame ?? (/^#[0-5]/.test(M.frame) ? 'charcoal' : 'smooth'), M.frame)
+  const glass = finishMaterial('glass')
   const s = o.at - o.width / 2, e = o.at + o.width / 2
   const P = (along: number, across = 0): Pt => [w.a[0] + d[0] * along + n[0] * across, w.a[1] + d[1] * along + n[1] * across]
-  const fw = 0.05 // frame width
+  const fw = 0.06 // frame width
   const bot = z0 + o.sill, top = z0 + o.sill + o.height
-  // Frame: jambs and head (and sill for windows).
-  g.add(planBox(P(s + fw / 2), d, fw, t * 0.6, bot, top, frame, g.name), planBox(P(e - fw / 2), d, fw, t * 0.6, bot, top, frame, g.name))
-  g.add(planBox(P(o.at), d, o.width, t * 0.6, top - fw, top, frame, g.name))
+  const wf = wallFrame(w)
+  const outN = w.exterior ? -outsideSign(b, w) : 0 // across axis of wallFrame is the right normal
+  if (o.type === 'opening') return g
+  // Frame (follows a round head when arched) and, outside, a light surround and a sill.
+  const ring = openingShape(o.width, o.height, !!o.arch, 0); ring.holes.push(openingShape(o.width, o.height, !!o.arch, fw))
+  g.add(shapeMesh(ring, 0.09, frameMat, wf, o.at, bot, -0.045, `${g.name} frame`))
+  if (w.exterior) {
+    const sur = openingShape(o.width + 0.28, o.height + 0.14, !!o.arch, 0); sur.holes.push(openingShape(o.width, o.height, !!o.arch, 0))
+    const face = outN * (t / 2) + (outN > 0 ? 0 : -0.03)
+    g.add(shapeMesh(sur, 0.03, finishMaterial('smooth', '#f7f4ee'), wf, o.at, bot - (o.type === 'window' ? 0.07 : 0), face, `${g.name} surround`))
+    if (o.type === 'window') g.add(planBox(P(o.at, -outN * (t / 2)), d, o.width + 0.2, 0.16, bot - 0.06, bot, finishMaterial('charcoal'), `${g.name} sill`))
+  }
   if (o.type === 'window') {
-    g.add(planBox(P(o.at), d, o.width, t * 0.75, bot, bot + fw, frame, g.name))
-    g.add(planBox(P(o.at), d, o.width - fw * 2, 0.012, bot + fw, top - fw, glass, g.name))
-    if (o.width > 1.3) g.add(planBox(P(o.at), d, 0.04, 0.05, bot + fw, top - fw, frame, g.name))
+    g.add(shapeMesh(openingShape(o.width, o.height, !!o.arch, fw), 0.02, glass, wf, o.at, bot, -0.01, `${g.name} glass`))
+    const spring = o.arch ? o.height - o.width / 2 : o.height - fw
+    const nm = o.mullions ?? (o.width > 1.3 ? Math.round(o.width / 0.8) - 1 : 0)
+    for (let k = 1; k <= nm; k++) { const u = s + k * o.width / (nm + 1); g.add(planBox(P(u), d, 0.04, 0.07, bot + fw, top - (o.arch ? fw : fw), frameMat, `${g.name} mullion`)) }
+    if (o.transom || o.arch) g.add(planBox(P(o.at), d, o.width - fw * 2, 0.07, bot + spring - 0.02, bot + spring + 0.02, frameMat, `${g.name} transom`))
     return g
   }
-  if (o.type === 'opening') return g
+  if (o.arch) g.add(shapeMesh((() => { const r = o.width / 2 - fw, sh = new THREE.Shape(); sh.moveTo(r, 0); sh.absarc(0, 0, r, 0, Math.PI, false); sh.lineTo(r, 0); return sh })(), 0.02, glass, wf, o.at, top - o.width / 2, -0.01, `${g.name} fanlight`))
+  const doorTop = o.arch ? top - o.width / 2 : top - fw
   if (o.type === 'sliding-door') {
     const m = o.width * 0.55
-    g.add(planBox(P(s + m / 2, 0.03), d, m, 0.03, bot, top - fw, glass, g.name), planBox(P(e - m / 2, -0.03), d, m, 0.03, bot, top - fw, glass, g.name))
-    for (const [c, off] of [[s + m - 0.025, 0.03], [e - m + 0.025, -0.03]] as const) g.add(planBox(P(c, off), d, 0.05, 0.05, bot, top - fw, frame, g.name))
+    g.add(planBox(P(s + m / 2, 0.03), d, m, 0.03, bot, doorTop, glass, g.name), planBox(P(e - m / 2, -0.03), d, m, 0.03, bot, doorTop, glass, g.name))
+    for (const [c, off] of [[s + m - 0.025, 0.03], [e - m + 0.025, -0.03]] as const) g.add(planBox(P(c, off), d, 0.05, 0.05, bot, doorTop, frameMat, g.name))
     return g
   }
   if (o.type === 'garage-door') {
-    g.add(planBox(P(o.at), d, o.width - fw * 2, 0.05, bot, top - fw, mat('#c9ccd1', { rough: 0.6, metal: 0.4 }), g.name))
+    for (let v = bot + 0.02; v < doorTop - 0.05; v += 0.5) g.add(planBox(P(o.at), d, o.width - fw * 2, 0.05, v, Math.min(doorTop, v + 0.48), finishMaterial('metal', '#c9ccd1'), g.name))
     return g
   }
   // Swing doors, shown open at 90° as on the plan.
   const sw = o.swing === 'right' ? -1 : 1
   const leaves: { hinge: number; dirSign: number }[] = o.type === 'double-door' ? [{ hinge: s + fw, dirSign: 1 }, { hinge: e - fw, dirSign: -1 }] : o.hinge === 'end' ? [{ hinge: e - fw, dirSign: -1 }] : [{ hinge: s + fw, dirSign: 1 }]
   const leafW = o.type === 'double-door' ? (o.width - fw * 2) / 2 : o.width - fw * 2
-  const doorMat = mat(M.door, { rough: 0.6 })
+  const doorMat = finishMaterial('wood', M.door)
   for (const { hinge } of leaves) {
     const h = P(hinge, sw * (t / 2))
     const c: Pt = [h[0] + n[0] * sw * leafW / 2, h[1] + n[1] * sw * leafW / 2]
-    const leaf = planBox(c, n, leafW, 0.04, bot, top - fw, doorMat, g.name)
-    g.add(leaf)
-    const handle = planBox([c[0] + n[0] * sw * (leafW / 2 - 0.08), c[1] + n[1] * sw * (leafW / 2 - 0.08)], n, 0.12, 0.08, bot + 1.0, bot + 1.03, frame, g.name)
+    g.add(planBox(c, n, leafW, 0.045, bot, doorTop, doorMat, g.name))
+    const handle = planBox([c[0] + n[0] * sw * (leafW / 2 - 0.08), c[1] + n[1] * sw * (leafW / 2 - 0.08)], n, 0.12, 0.08, bot + 1.0, bot + 1.03, finishMaterial('metal'), g.name)
     g.add(handle)
   }
   return g
@@ -160,7 +198,7 @@ function buildRoof(b: Building) {
   const walls = b.walls.filter(w => w.level === top.id)
   if (!walls.length) return null
   const z = top.elevation + Math.max(...walls.map(w => wallHeight(b, w)))
-  const roofMat = mat(b.roof.material || b.materials.roof, { rough: 0.8 })
+  const roofMat = finishMaterial(b.finishes.roof ?? (b.roof.type === 'flat' ? 'concrete' : 'roof-tile'), b.roof.material || b.materials.roof)
   const ov = b.roof.overhang
   const bb = buildingBounds(b, top.id)
   const outline: Pt[] = b.roof.outline ?? [[bb.minX, bb.minY], [bb.maxX, bb.minY], [bb.maxX, bb.maxY], [bb.minX, bb.maxY]]
@@ -172,14 +210,15 @@ function buildRoof(b: Building) {
     const shape = new THREE.Shape(grown.map(p => new THREE.Vector2(p[0], p[1])))
     const geo = new THREE.ExtrudeGeometry(shape, { depth: 0.3, bevelEnabled: false })
     geo.rotateX(-Math.PI / 2)
-    const slab = new THREE.Mesh(geo, mat('#e4e1dc'))
+    const slab = new THREE.Mesh(geo, finishMaterial('smooth', '#f2efe8'))
     slab.position.y = z; slab.castShadow = true; slab.receiveShadow = true; slab.name = 'Roof'
     g.add(slab)
     for (let i = 0; i < grown.length; i++) {
       const a = grown[i], c = grown[(i + 1) % grown.length], len = Math.hypot(c[0] - a[0], c[1] - a[1])
       if (len < 0.05) continue
       const dir: Pt = [(c[0] - a[0]) / len, (c[1] - a[1]) / len]
-      g.add(planBox([(a[0] + c[0]) / 2, (a[1] + c[1]) / 2], dir, len + 0.15, 0.15, z + 0.3, z + 0.75, roofMat, 'Roof parapet'))
+      g.add(planBox([(a[0] + c[0]) / 2, (a[1] + c[1]) / 2], dir, len + 0.15, 0.15, z + 0.3, z + 0.75, finishMaterial(b.finishes.exteriorWall ?? 'plaster', b.materials.exteriorWall), 'Roof parapet'))
+      g.add(planBox([(a[0] + c[0]) / 2, (a[1] + c[1]) / 2], dir, len + 0.2, 0.2, z + 0.75, z + 0.8, finishMaterial('charcoal'), 'Parapet coping'))
     }
     return g
   }
@@ -224,7 +263,7 @@ function buildRoof(b: Building) {
   const mesh = new THREE.Mesh(geo, roofMat); mesh.castShadow = true; mesh.name = 'Roof'
   g.add(mesh)
   // Soffit closing the underside of the overhang.
-  const soffit = planBox([(x0 + x1) / 2, (y0 + y1) / 2], [1, 0], x1 - x0, y1 - y0, z - 0.05, z, mat('#f1efea'), 'Roof soffit')
+  const soffit = planBox([(x0 + x1) / 2, (y0 + y1) / 2], [1, 0], x1 - x0, y1 - y0, z - 0.05, z, finishMaterial('smooth', '#f1efea'), 'Roof soffit')
   g.add(soffit)
   return g
 }

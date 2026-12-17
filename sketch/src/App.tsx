@@ -1,3 +1,4 @@
+import { fileToPdf } from './upload'
 import { useEffect, useRef, useState } from 'react'
 import type { User } from '@supabase/supabase-js'
 import type { Me } from './api'
@@ -91,8 +92,8 @@ function Home({ projects, signedIn, canSignIn, synced, onSignIn, onCreate, onSam
   const input = useRef<HTMLInputElement>(null)
   const useFile = async (f?: File | null) => {
     if (!f) return
-    if (!f.type.startsWith('image/')) return onError('Upload a photo or scan of your sketch (JPG, PNG or WEBP).')
-    try { const img = await fileToImage(f, 2000); onCreate({ sketch: img, prompt: text }, f.name.replace(/\.[^.]+$/, '').slice(0, 40) || 'New project') } catch (e) { onError((e as Error).message) }
+    if (!f.type.startsWith('image/') && f.type !== 'application/pdf') return onError('Upload a sketch, plan, elevation or photo (JPG, PNG, WEBP or PDF).')
+    try { const img = f.type === 'application/pdf' ? await fileToPdf(f) : await fileToImage(f, 2000); onCreate({ sketch: img, prompt: text }, f.name.replace(/\.[^.]+$/, '').slice(0, 40) || 'New project') } catch (e) { onError((e as Error).message) }
   }
   const oldHost = /(^|\.)clipeazy\.com$/.test(location.hostname)
   return (
@@ -106,17 +107,17 @@ function Home({ projects, signedIn, canSignIn, synced, onSignIn, onCreate, onSam
         <div className="hero-copy">
           <span className="eyebrow">✦ For architects, engineers and home owners</span>
           <h1>From a rough sketch to a measured plan and a <em>3D model</em> you can walk through.</h1>
-          <p>Upload a photo of your sketch. Sketcheaze draws a proper floor plan with dimensions, builds the 3D model, and lets you change anything just by asking. Download for AutoCAD and SketchUp.</p>
+          <p>Upload a hand sketch, a PDF plan or a photo of a house. Sketcheaze draws a proper measured plan, builds a realistic 3D model with real materials, and lets you change anything just by asking. Download for AutoCAD and SketchUp.</p>
         </div>
         <div className={drag ? 'drop on' : 'drop'}
           onDragOver={e => { e.preventDefault(); setDrag(true) }} onDragLeave={() => setDrag(false)}
           onDrop={e => { e.preventDefault(); setDrag(false); useFile(e.dataTransfer.files?.[0]) }}>
           <button className="drop-btn" onClick={() => input.current?.click()}>
             <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6"><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3" /><path d="M12 4v12M7 9l5-5 5 5" /></svg>
-            <b>Upload your sketch</b>
-            <span>Photo, scan or screenshot · drag it here</span>
+            <b>Upload a sketch, plan or photo</b>
+            <span>Hand sketch, PDF drawing, elevation or a photo of the house · drag it here</span>
           </button>
-          <input ref={input} type="file" accept="image/*" hidden onChange={e => useFile(e.target.files?.[0])} />
+          <input ref={input} type="file" accept="image/*,application/pdf" hidden onChange={e => useFile(e.target.files?.[0])} />
           <div className="or"><span>or describe it</span></div>
           <form className="describe" onSubmit={e => { e.preventDefault(); if (text.trim()) onCreate({ prompt: text.trim() }, 'New project') }}>
             <textarea value={text} onChange={e => setText(e.target.value)} rows={3} placeholder="e.g. A modern 4-bedroom villa on a 20 × 30 m plot with a majlis, maid room, double garage and a pool" />

@@ -1,6 +1,6 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react'
 import type { Building } from './model'
-import type { ViewMode } from './viewer3d'
+import type { LightMode, ViewMode } from './viewer3d'
 import { Viewer } from './viewer3d'
 
 export interface View3DHandle { snapshot: () => string | null; topView: () => void; pose: () => ReturnType<Viewer['pose']> | null }
@@ -11,13 +11,14 @@ const View3D = forwardRef<View3DHandle, { building: Building; roof: boolean; fur
     const box = useRef<HTMLDivElement>(null)
     const viewer = useRef<Viewer | null>(null)
     const [mode, setMode] = useState<ViewMode>('orbit')
+    const [light, setLight] = useState<LightMode>('day')
     const [err, setErr] = useState('')
     const keep = useRef(false)
 
     useEffect(() => {
       if (!box.current) return
       try {
-        const v = new Viewer(box.current); viewer.current = v
+        const v = new Viewer(box.current); viewer.current = v; (window as unknown as { __viewer?: Viewer }).__viewer = v
         v.onModeChange = setMode
       } catch { setErr('3D needs WebGL. Try a recent version of Chrome, Safari or Edge.') }
       return () => { viewer.current?.dispose(); viewer.current = null }
@@ -48,6 +49,9 @@ const View3D = forwardRef<View3DHandle, { building: Building; roof: boolean; fur
         <div className="modes">
           <button className={mode === 'orbit' ? 'on' : ''} onClick={() => go('orbit')}>Orbit</button>
           <button className={mode === 'walk' ? 'on' : ''} onClick={() => go('walk')}>Walk</button>
+        </div>
+        <div className="modes lightmodes">
+          {([['day', 'Day'], ['golden', 'Golden hour'], ['night', 'Night']] as const).map(([k, t]) => <button key={k} className={light === k ? 'on' : ''} onClick={() => { setLight(k); viewer.current?.setLight(k) }}>{t}</button>)}
         </div>
         {mode === 'walk'
           ? <>

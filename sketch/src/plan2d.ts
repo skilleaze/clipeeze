@@ -3,7 +3,7 @@
 import type { Building, Opening, Pt, Wall } from './model'
 import { area, bounds, fmt, isJoined, labelPoint, netPolygon, pointInPolygon, polygonArea, segDist, wallCorners, wallDir, wallLength, wallNormal } from './model'
 
-export type Layer = 'WALLS-EXT' | 'WALLS-INT' | 'DOORS' | 'WINDOWS' | 'ROOMS' | 'FURNITURE' | 'TEXT' | 'DIMS'
+export type Layer = 'WALLS-EXT' | 'WALLS-INT' | 'DOORS' | 'WINDOWS' | 'ROOMS' | 'FURNITURE' | 'TEXT' | 'DIMS' | 'DETAILS' | 'SITE'
 export type Prim =
   | { k: 'poly'; pts: Pt[]; layer: Layer; fill?: string; stroke?: string; w?: number; ref?: string; closed?: boolean; dash?: boolean }
   | { k: 'line'; a: Pt; b: Pt; layer: Layer; w?: number; dash?: boolean; stroke?: string }
@@ -42,6 +42,9 @@ export function planPrims(b: Building, levelId: string, opts: { furniture?: bool
 
   // Rooms: soft fill under everything else.
   rooms.forEach((r, i) => prims.push({ k: 'poly', pts: netPolygon(b, r), layer: 'ROOMS', fill: opts.tints === false ? 'none' : ROOM_TINTS[i % ROOM_TINTS.length], ref: r.id }))
+
+  // Site and architectural details: what is cut or seen from above on this level.
+  prims.push(...detailPrims(b, levelId))
 
   // Furniture symbols.
   if (opts.furniture !== false) for (const f of b.furniture.filter(f => f.level === levelId)) prims.push(...furnitureSymbol(f.type, f.x, f.y, f.w, f.d, f.rotation || 0))
@@ -224,6 +227,48 @@ export function furnitureSymbol(type: string, x: number, y: number, w: number, d
     out.push(R(-hw, hd - 0.12, hw, hd))
   } else if (/desk|tv/.test(t)) {
     /* plain box */
+  }
+  return out
+}
+
+const SITE_TYPES = ['paving', 'lawn', 'pool', 'tree', 'palm', 'shrub', 'hedge', 'car', 'fence', 'gate']
+/** Plan symbols for details: columns and steps are drawn solid, overhead canopies dashed, the site lightly. */
+export function detailPrims(b: Building, levelId: string): Prim[] {
+  const out: Prim[] = []
+  const lowest = [...b.levels].sort((x, y) => x.elevation - y.elevation)[0]?.id
+  const circle = (c: Pt, r: number, n = 20): Pt[] => Array.from({ length: n }, (_, i) => [c[0] + Math.cos(i / n * Math.PI * 2) * r, c[1] + Math.sin(i / n * Math.PI * 2) * r] as Pt)
+  const rect = (c: Pt, w: number, d: number, rot = 0): Pt[] => { const a = rot * Math.PI / 180, ca = Math.cos(a), sa = Math.sin(a); return ([[-w / 2, -d / 2], [w / 2, -d / 2], [w / 2, d / 2], [-w / 2, d / 2]] as Pt[]).map(([u, v]) => [c[0] + u * ca - v * sa, c[1] + u * sa + v * ca] as Pt) }
+  const strip = (a: Pt, c: Pt, w: number): Pt[] => { const l = Math.hypot(c[0] - a[0], c[1] - a[1]) || 1, n: Pt = [-(c[1] - a[1]) / l * w / 2, (c[0] - a[0]) / l * w / 2]; return [add(a, n), add(c, n), add(c, n, -1), add(a, n, -1)] }
+  // Site first so it sits under the building.
+  const order = [...b.details].sort((x, y) => (SITE_TYPES.includes(y.type) ? 1 : 0) - (SITE_TYPES.includes(x.type) ? 1 : 0))
+  for (const d of order) {
+    const site = SITE_TYPES.includes(d.type)
+    if (site ? levelId !== lowest : d.level !== levelId) continue
+    switch (d.type) {
+      case 'paving': out.push({ k: 'poly', pts: d.polygon!, layer: 'SITE', fill: '#f1efeb', stroke: '#d5d0c8', w: 0.18 }); break
+      case 'lawn': out.push({ k: 'poly', pts: d.polygon!, layer: 'SITE', fill: '#eaf2e1', stroke: '#c7d8b4', w: 0.18 }); break
+      case 'pool': out.push({ k: 'poly', pts: d.polygon!, layer: 'SITE', fill: '#d8eef6', stroke: '#6aa9c4', w: 0.35 }); break
+      case 'tree': case 'palm': case 'shrub': out.push({ k: 'poly', pts: circle(d.at!, d.type === 'shrub' ? (d.radius ?? 0.5) : d.type === 'palm' ? 1.6 : (d.radius ?? (d.height ?? 5) * 0.33)), layer: 'SITE', fill: 'none', stroke: '#8fae6b', w: 0.25 }); break
+      case 'hedge': out.push({ k: 'poly', pts: strip(d.a!, d.b!, d.thickness ?? 0.6), layer: 'SITE', fill: '#e1ebd5', stroke: '#8fae6b', w: 0.2 }); break
+      case 'fence': out.push({ k: 'poly', pts: strip(d.a!, d.b!, d.thickness ?? 0.22), layer: 'SITE', fill: '#9aa0a8', stroke: 'none' }); break
+      case 'gate': out.push({ k: 'line', a: d.a!, b: d.b!, layer: 'SITE', w: 0.35, dash: true, stroke: '#596069' }); break
+      case 'car': out.push({ k: 'poly', pts: rect(d.at!, d.style === 'suv' ? 4.4 : 4.6, 1.85, d.rotation ?? 0), layer: 'SITE', fill: 'none', stroke: '#9aa0a8', w: 0.2, dash: true }); break
+      case 'column': out.push(d.style?.includes('round') ? { k: 'poly', pts: circle(d.at!, (d.width ?? 0.3) / 2, 16), layer: 'DETAILS', fill: '#2a2e35', stroke: 'none' } : { k: 'poly', pts: rect(d.at!, d.width ?? 0.3, d.width ?? 0.3), layer: 'DETAILS', fill: '#2a2e35', stroke: 'none' }); break
+      case 'balcony': { const pts = d.polygon ?? (d.a && d.b ? null : null); if (pts) out.push({ k: 'poly', pts, layer: 'DETAILS', fill: '#f7f6f3', stroke: '#3a3f47', w: 0.3 }); break }
+      case 'slab': case 'pergola': if (d.polygon) out.push({ k: 'poly', pts: d.polygon, layer: 'DETAILS', fill: 'none', stroke: '#7a8089', w: 0.25, dash: true }); break
+      case 'steps': {
+        const a = d.a!, c = d.b!, l = Math.hypot(c[0] - a[0], c[1] - a[1]) || 1, dir: Pt = [(c[0] - a[0]) / l, (c[1] - a[1]) / l]
+        const bb = bounds(b.walls.flatMap(w => [w.a, w.b])), m: Pt = [(a[0] + c[0]) / 2, (a[1] + c[1]) / 2], nL: Pt = [-dir[1], dir[0]]
+        const sgn = d.side === 'left' ? 1 : d.side === 'right' ? -1 : (((bb.minX + bb.maxX) / 2 - m[0]) * nL[0] + ((bb.minY + bb.maxY) / 2 - m[1]) * nL[1] >= 0 ? -1 : 1)
+        const n = d.count ?? Math.max(1, Math.round((d.rise ?? 0.45) / 0.15)), t = d.depth ?? 0.3
+        out.push({ k: 'poly', pts: [a, c, add(c, nL, sgn * n * t), add(a, nL, sgn * n * t)], layer: 'DETAILS', fill: '#fbfaf8', stroke: '#3a3f47', w: 0.25 })
+        for (let i = 1; i < n; i++) out.push({ k: 'line', a: add(a, nL, sgn * i * t), b: add(c, nL, sgn * i * t), layer: 'DETAILS', w: 0.18 })
+        break
+      }
+      case 'cladding': out.push({ k: 'line', a: d.a!, b: d.b!, layer: 'DETAILS', w: 0.5, stroke: '#a89a86' }); break
+      case 'box': if (d.polygon) out.push({ k: 'poly', pts: d.polygon, layer: 'DETAILS', fill: 'none', stroke: '#7a8089', w: 0.2 }); else if (d.at) out.push({ k: 'poly', pts: rect(d.at, d.width ?? 1, d.depth ?? d.width ?? 1, d.rotation ?? 0), layer: 'DETAILS', fill: 'none', stroke: '#7a8089', w: 0.2 }); break
+      case 'cylinder': out.push({ k: 'poly', pts: circle(d.at!, d.radius ?? 0.3, 18), layer: 'DETAILS', fill: 'none', stroke: '#7a8089', w: 0.2 }); break
+    }
   }
   return out
 }

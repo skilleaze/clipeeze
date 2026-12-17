@@ -3,7 +3,7 @@ import type { Building, Pt } from './model'
 import type { Prim } from './plan2d'
 import { planPrims } from './plan2d'
 
-const LAYERS: Record<string, number> = { 'WALLS-EXT': 7, 'WALLS-INT': 8, DOORS: 3, WINDOWS: 5, ROOMS: 9, FURNITURE: 252, TEXT: 7, DIMS: 1 }
+const LAYERS: Record<string, number> = { 'WALLS-EXT': 7, 'WALLS-INT': 8, DOORS: 3, WINDOWS: 5, ROOMS: 9, FURNITURE: 252, TEXT: 7, DIMS: 1, DETAILS: 8, SITE: 3 }
 const f = (n: number) => (Math.round(n * 10000) / 10000).toString()
 
 export function planDxf(b: Building): string {

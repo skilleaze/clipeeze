@@ -10,14 +10,17 @@ const MODELS = {
   create: process.env.SKETCH_MODEL_CREATE || "claude-opus-5-5",
   edit: process.env.SKETCH_MODEL_EDIT || "claude-sonnet-5-5",
 };
-const MAX_OUT = 32000;
+const MAX_OUT = 48000;
 
 const keyOf = req => {
   if (billingOn) return platform.anthropic || null;
   const k = req.get("x-anthropic-key")?.trim() || (process.env.SKETCH_DEV === "1" ? process.env.ANTHROPIC_API_KEY : "") || "";
   return /^sk-ant-[A-Za-z0-9_\-]{20,300}$/.test(k) ? k : null;
 };
-const imgParts = uri => { const m = /^data:(image\/(?:png|jpe?g|webp|gif));base64,([A-Za-z0-9+/=]+)$/.exec(uri || ""); return m ? { media_type: m[1].replace("jpg", "jpeg"), data: m[2] } : null; };
+const imgParts = uri => { const m = /^data:(image\/(?:png|jpe?g|webp|gif)|application\/pdf);base64,([A-Za-z0-9+/=]+)$/.exec(uri || ""); return m ? { media_type: m[1].replace("jpg", "jpeg"), data: m[2] } : null; };
+const mediaBlock = part => part.media_type === "application/pdf" ? { type: "document", source: { type: "base64", ...part } } : { type: "image", source: { type: "base64", ...part } };
+const FINISHES = ["plaster", "smooth", "stone", "stone-clean", "brick", "wood", "walnut", "granite", "marble", "concrete", "tile", "charcoal", "metal", "gold", "glass", "roof-tile", "metal-roof", "shingle", "pavers", "pavers-dark", "herringbone", "gravel", "grass", "water", "deck", "led"];
+const DETAIL_TYPES = ["column", "band", "arch", "gable", "balcony", "railing", "slab", "pergola", "steps", "cladding", "fence", "gate", "paving", "lawn", "pool", "tree", "palm", "shrub", "hedge", "car", "light", "box", "cylinder"];
 
 const pt = { type: "array", items: { type: "number" }, minItems: 2, maxItems: 2 };
 const BUILDING_SCHEMA = {
@@ -35,14 +38,17 @@ const BUILDING_SCHEMA = {
         levels: { type: "array", items: { type: "object", required: ["id", "name", "elevation", "height"], properties: { id: { type: "string" }, name: { type: "string" }, elevation: { type: "number" }, height: { type: "number" } } } },
         walls: { type: "array", items: { type: "object", required: ["id", "level", "a", "b", "thickness"], properties: {
           id: { type: "string" }, level: { type: "string" }, a: pt, b: pt, thickness: { type: "number" }, height: { type: "number" },
-          exterior: { type: "boolean" }, material: { type: "string", description: "Optional #rrggbb colour for this wall only." } } } },
+          exterior: { type: "boolean" }, material: { type: "string", description: "Optional #rrggbb colour for this wall only." },
+          finish: { type: "string", enum: FINISHES, description: "Optional surface finish for this wall only (e.g. stone, brick, wood)." } } } },
         openings: { type: "array", items: { type: "object", required: ["id", "wall", "type", "at", "width", "height"], properties: {
           id: { type: "string" }, wall: { type: "string" },
           type: { type: "string", enum: ["door", "double-door", "sliding-door", "garage-door", "window", "opening"] },
           at: { type: "number", description: "Distance in metres from the wall's point a to the CENTRE of the opening." },
           width: { type: "number" }, height: { type: "number" }, sill: { type: "number", description: "Windows only: height of the bottom of the window above the floor." },
           swing: { type: "string", enum: ["left", "right"], description: "Side of the wall (looking from a to b) the door opens into." },
-          hinge: { type: "string", enum: ["start", "end"], description: "Hinge at the end of the opening nearer a (start) or b (end)." } } } },
+          hinge: { type: "string", enum: ["start", "end"], description: "Hinge at the end of the opening nearer a (start) or b (end)." },
+          arch: { type: "boolean", description: "Round-arched head; the arch is inside the height." },
+          mullions: { type: "integer", description: "Vertical glazing bars (0–8)." }, transom: { type: "boolean", description: "Horizontal glazing bar." } } } },
         rooms: { type: "array", items: { type: "object", required: ["id", "level", "name", "polygon"], properties: {
           id: { type: "string" }, level: { type: "string" }, name: { type: "string" }, polygon: { type: "array", items: pt }, floor: { type: "string", description: "Optional #rrggbb floor colour." } } } },
         furniture: { type: "array", items: { type: "object", required: ["id", "level", "type", "x", "y", "w", "d"], properties: {
@@ -52,6 +58,13 @@ const BUILDING_SCHEMA = {
           type: { type: "string", enum: ["flat", "gable", "hip", "none"] }, pitch: { type: "number" }, overhang: { type: "number" },
           ridge: { type: "string", enum: ["x", "y"] }, material: { type: "string" }, outline: { type: "array", items: pt } } },
         materials: { type: "object", properties: Object.fromEntries(["exteriorWall", "interiorWall", "floor", "roof", "frame", "glass", "door", "ground"].map(k => [k, { type: "string" }])) },
+        finishes: { type: "object", description: "Surface finishes drawn with real texture (colours in materials tint them).", properties: Object.fromEntries(["exteriorWall", "roof", "floor", "ground", "frame"].map(k => [k, { type: "string", enum: FINISHES }])) },
+        details: { type: "array", description: "Architectural and site details that make the 3D match the real building. See DETAILS in the instructions.", items: { type: "object", required: ["id", "type", "level"], properties: {
+          id: { type: "string" }, type: { type: "string", enum: DETAIL_TYPES }, level: { type: "string" }, name: { type: "string" },
+          at: pt, a: pt, b: pt, polygon: { type: "array", items: pt },
+          z: { type: "number" }, height: { type: "number" }, width: { type: "number" }, depth: { type: "number" }, rise: { type: "number" }, thickness: { type: "number" }, radius: { type: "number" },
+          count: { type: "integer" }, rotation: { type: "number" }, side: { type: "string", enum: ["left", "right"] }, style: { type: "string" },
+          finish: { type: "string", enum: FINISHES }, color: { type: "string" }, arch: { type: "number" }, light: { type: "boolean" } } } },
       },
     },
   },
@@ -60,7 +73,7 @@ const BUILDING_SCHEMA = {
 // Edits send only what changes; the server merges them into the current model.
 const B = BUILDING_SCHEMA.properties.building.properties;
 const optional = item => ({ ...item, required: ["id"] });
-const COLLECTIONS = ["levels", "walls", "openings", "rooms", "furniture"];
+const COLLECTIONS = ["levels", "walls", "openings", "rooms", "furniture", "details"];
 const PATCH_SCHEMA = {
   type: "object",
   required: ["summary"],
@@ -70,7 +83,7 @@ const PATCH_SCHEMA = {
     add: { type: "object", description: "New elements, each with a NEW unique id.", properties: Object.fromEntries(COLLECTIONS.map(c => [c, B[c]])) },
     update: { type: "object", description: "Changed elements: the id plus ONLY the fields that change.", properties: Object.fromEntries(COLLECTIONS.map(c => [c, { type: "array", items: optional(B[c].items) }])) },
     remove: { type: "object", description: "Ids of elements to delete.", properties: Object.fromEntries(COLLECTIONS.map(c => [c, { type: "array", items: { type: "string" } }])) },
-    roof: B.roof, materials: B.materials, notes: B.notes, name: B.name,
+    roof: B.roof, materials: B.materials, finishes: B.finishes, notes: B.notes, name: B.name,
   },
 };
 const TOOLS = {
@@ -89,7 +102,7 @@ function mergePatch(cur, patch) {
   const remap = { levels: new Map(), walls: new Map() };
   const taken = new Set(COLLECTIONS.flatMap(c => b[c].map(x => String(x.id))));
   const fresh = prefix => { let i = 1; while (taken.has(`${prefix}${i}`)) i++; taken.add(`${prefix}${i}`); return `${prefix}${i}`; };
-  const prefixes = { levels: "L", walls: "W", openings: "O", rooms: "R", furniture: "F" };
+  const prefixes = { levels: "L", walls: "W", openings: "O", rooms: "R", furniture: "F", details: "D" };
   for (const c of COLLECTIONS) {
     add[c] = (parse(add[c]) || []).filter(a => a && typeof a === "object").map(a => {
       const id = String(a.id ?? "");
@@ -100,11 +113,11 @@ function mergePatch(cur, patch) {
     });
   }
   const lv = v => remap.levels.get(v) ?? v, wl = v => remap.walls.get(v) ?? v;
-  for (const c of ["walls", "rooms", "furniture"]) add[c] = add[c].map(a => ({ ...a, level: lv(a.level) }));
+  for (const c of ["walls", "rooms", "furniture", "details"]) add[c] = add[c].map(a => ({ ...a, level: lv(a.level) }));
   add.openings = add.openings.map(a => ({ ...a, wall: wl(a.wall) }));
   for (const c of COLLECTIONS) {
     const gone = new Set((parse(rem[c]) || []).map(String));
-    if (c === "levels" && gone.size) for (const k of ["walls", "rooms", "furniture"]) b[k] = b[k].filter(x => !gone.has(x.level));
+    if (c === "levels" && gone.size) for (const k of ["walls", "rooms", "furniture", "details"]) b[k] = b[k].filter(x => !gone.has(x.level));
     b[c] = b[c].filter(x => !gone.has(String(x.id)));
     for (const u of parse(upd[c]) || []) { const i = b[c].findIndex(x => x.id === u?.id); if (i >= 0) b[c][i] = { ...b[c][i], ...u }; }
     for (const a of add[c]) b[c].push(a);
@@ -113,6 +126,7 @@ function mergePatch(cur, patch) {
   b.openings = b.openings.filter(o => walls.has(o.wall));
   if (patch.roof) b.roof = { ...(b.roof || {}), ...parse(patch.roof) };
   if (patch.materials) b.materials = { ...(b.materials || {}), ...parse(patch.materials) };
+  if (patch.finishes) b.finishes = { ...(b.finishes || {}), ...parse(patch.finishes) };
   if (Array.isArray(parse(patch.notes))) b.notes = parse(patch.notes);
   if (typeof patch.name === "string" && patch.name.trim()) b.name = patch.name;
   return b;
@@ -134,11 +148,32 @@ COORDINATES AND UNITS
 - Roof: flat (default for modern Gulf villas), gable or hip with pitch in degrees and overhang. Optional outline polygon for the roof footprint (outside faces of the exterior walls) when the building is not a rectangle.
 - Materials are #rrggbb colours: exteriorWall, interiorWall, floor, roof, frame (window frames), glass, door, ground. Choose realistic, tasteful colours that match the requested style. Individual walls and room floors may override them.
 
-READING A SKETCH
+READING A SKETCH, PLAN, ELEVATION, PDF OR PHOTO
+- First work out the scale. On a plan or PDF drawing, find a written dimension (a room size, the plot frontage, a scale bar) and measure everything else against it. On an elevation, use the floor-to-floor height or a door (2.1 m). On a photo of a real house, use standard references: a door 2.1 m high, a step 0.15 m, a car 4.5 m long and 1.5 m high, a person 1.7 m, floor-to-floor 3.0–3.3 m; count bays and columns and keep their proportions.
+- Build the massing first (levels, exterior walls, slabs), then place every opening exactly where it is, then add every visible architectural feature as details, then the site. Keep the original proportions and positions; do not simplify a distinctive facade into a plain box.
+- A photo or elevation shows only the outside: draw the exterior accurately, add sensible inner walls and rooms only if asked or if a plan is also given, and say what you assumed.
 - Read every written dimension and room label carefully and honour them exactly. Hand-drawn lines are wobbly: straighten them, square the corners, and snap positions to sensible values (usually 0.05 m) while keeping the written numbers.
 - If dimensions are missing, infer them from the written ones, from proportions, and from normal room sizes, and list what you assumed in "assumptions".
 - Keep the sketch's orientation (top of the page = north) unless the user says otherwise.
 - If a photo shows several floors, create one level per floor.
+
+DETAILS: MAKING THE 3D MATCH THE REAL BUILDING
+The 3D is drawn from the model with real textures and lighting, so describe the building as an architect would build it. Use details for everything that is not a wall, opening, room or furniture. Every detail has a level; heights (z) count from that level's floor, except site details (paving, lawn, pool, tree, palm, shrub, hedge, car, fence, gate) whose z counts from the ground (0). Plan points are in the same metres as the walls.
+- column: at, height, width (0.25–0.45), style "square" | "round" | "round taper" | "plain" (no capital), rise = stone base height (0 = none), finish. Verandah and portico columns, upper-floor columns, carport posts.
+- band: a→b line, z, height, depth: slab edges, fascia boards, cornices, string courses, LED strips (finish led, light true). side left/right puts it on that side of the line.
+- arch: a→b span between column faces, z = underside of the beam above, rise, depth: arched openings between columns.
+- gable: a→b = the gable's front eave line, z = eave height, rise = apex above the eave, depth = how far the ridge runs back, arch = radius of an arched recess in the gable face (0 = none), thickness = overhang. Use one gable per visible gable end, including small ones over entrances; pair with roof type "none" when the whole roof is made of gables and slabs.
+- balcony: polygon of the balcony floor (or a→b along the wall + depth), z, railing style "glass" | "metal" | "balusters" | "wood" | "solid", height. Railings are added on the open edges.
+- railing: a→b, z, height, style. slab: polygon, z = top, thickness: porch roofs, canopies, verandah and roof slabs that overhang, carport roofs (light true adds downlights). pergola: polygon, z.
+- steps: a→b = the top front edge, rise = total height, count, depth per tread; they go away from the building unless side says otherwise.
+- cladding: a→b on a wall face, z, height, finish (stone, brick, wood, marble): feature walls, stone entrances.
+- fence: a→b compound wall, height, style "plaster" | "stone" | "brick" | "slats" | "metal". gate: a→b, height, style "slats" | "bars" | "solid".
+- paving (finish pavers, pavers-dark, herringbone, stone-clean, gravel, deck, concrete), lawn, pool: polygons on the ground. tree (style round | conifer | frangipani), palm, shrub (radius), hedge (a→b): landscape. car: at, rotation (direction the nose points, degrees from east), style sedan | suv, color.
+- light: at, z, style "spot" (up-light), "bollard", "pole", "wall": lights that glow in the night view.
+- box / cylinder: anything else (chimneys, planters, pillars, water tanks, gate piers, lintels): box takes a polygon, or a→b with width, or at with width, depth and rotation; z and height.
+- Finishes give real texture: plaster, smooth, stone, stone-clean, brick, wood, walnut, granite, marble, concrete, tile, charcoal, metal, gold, glass, roof-tile, metal-roof, shingle, pavers, pavers-dark, herringbone, gravel, grass, water, deck, led. Set building finishes (exteriorWall, roof, floor, ground, frame) and per-wall or per-detail finish where the material changes. Colours tint the finish.
+- Openings: set arch true for round-headed windows and doors, mullions and transom for glazing bars, and place side windows of a window group as separate openings.
+- From a photo or elevation, capture every visible feature this way: columns with bases and capitals, arches, gables and their arched recesses, slab edges and fascia bands, balconies and railing type, cladding, steps, plinth, canopies, and the visible site (paving, lawn, walls, gate, trees, parked cars). From a plan, add the site features it shows (plot boundary wall, driveway, garden, pool, car porch). A model with only walls and openings looks like a box; a good one has 30–150 details.
 
 EDITING
 - When you receive a current model and a request, call apply_changes with ONLY what changes: new elements in add (with new unique ids), changed elements in update (the id plus only the changed fields), and ids to delete in remove. Never repeat unchanged elements. Keep the plan valid: walls joined, openings inside walls, rooms closed, furniture inside rooms.
@@ -156,7 +191,7 @@ function coerce(out, info) {
     let b = parse(out.building ?? out.model ?? out.plan ?? null);
     if (b && typeof b === "object" && b.building) b = parse(b.building);
     if (!b && Array.isArray(out.walls)) b = out;
-    if (b && typeof b === "object") for (const k of ["levels", "walls", "openings", "rooms", "furniture", "roof", "materials", "notes"]) b[k] = parse(b[k]);
+    if (b && typeof b === "object") for (const k of ["levels", "walls", "openings", "rooms", "furniture", "roof", "materials", "notes", "details", "finishes"]) b[k] = parse(b[k]);
     if (b && Array.isArray(b.walls)) return { building: b, summary: typeof out.summary === "string" ? out.summary : "", assumptions: parse(out.assumptions) };
   }
   const keys = out && typeof out === "object" ? Object.keys(out).join(",") : typeof out;
@@ -250,8 +285,8 @@ export function sketchRoutes(limit) {
 
     const content = [];
     images.forEach((im, n) => {
-      const label = im.role === "sketch" ? "The user's sketch / plan to convert:" : im.role === "frame" ? `Frame ${n + 1} from the user's reference video:` : (current ? `Image ${n + 1} from the user (a sketch of what to add, or a style reference; the request says which):` : `Reference image ${n + 1} (style or design the user likes):`);
-      content.push({ type: "text", text: label }, { type: "image", source: { type: "base64", ...im.part } });
+      const label = im.role === "sketch" ? "The user's sketch, plan, elevation or photo to convert:" : im.role === "frame" ? `Frame ${n + 1} from the user's reference video:` : (current ? `Image ${n + 1} from the user (a sketch of what to add, or a style reference; the request says which):` : `Reference image ${n + 1} (style or design the user likes):`);
+      content.push({ type: "text", text: im.part.media_type === "application/pdf" ? label.replace(/image/i, "PDF") : label }, mediaBlock(im.part));
     });
     const history = (Array.isArray(b.history) ? b.history : []).slice(-6).map(h => `- ${String(h).slice(0, 300)}`).join("\n");
     if (current) content.push({ type: "text", text: `Current building model:\n${current}` });
@@ -263,7 +298,7 @@ export function sketchRoutes(limit) {
     let paid = null;
     if (billingOn) {
       const inputGuess = 4000 + Math.ceil(current.length / 3) + images.length * 1800;
-      paid = await charge(req, res, claudeHoldUSD(model, 20000, inputGuess), `Sketcheaze ${mode}: ${(prompt || "sketch").slice(0, 80)}`);
+      paid = await charge(req, res, claudeHoldUSD(model, mode === "create" ? 30000 : 16000, inputGuess), `Sketcheaze ${mode}: ${(prompt || "sketch").slice(0, 80)}`);
       if (!paid) return;
     }
     const id = randomUUID();
@@ -282,7 +317,7 @@ export function sketchRoutes(limit) {
           // A full model sent instead of changes still works.
           const full = calls.find(p => p.building || Array.isArray(p.walls));
           if (full) return coerce(full, info);
-          const patches = calls.filter(p => p.add || p.update || p.remove || p.roof || p.materials);
+          const patches = calls.filter(p => p.add || p.update || p.remove || p.roof || p.materials || p.finishes);
           if (!patches.length) { console.error(`sketch ai: empty edit (stop=${info.stop}, keys=${calls.map(p => Object.keys(p).join(",")).join(" | ")})`); return null; }
           // Several calls are one change: combine them so ids carry across before merging.
           const asObj = v => { if (typeof v === "string") { try { return JSON.parse(v); } catch { return {}; } } return v && typeof v === "object" ? v : {}; };
@@ -293,7 +328,7 @@ export function sketchRoutes(limit) {
               const items = asArr(asObj(p[g])[c]);
               if (items.length) combined[g][c] = [...(combined[g][c] || []), ...items];
             }
-            for (const k of ["roof", "materials", "notes", "name"]) if (p[k] != null) combined[k] = p[k];
+            for (const k of ["roof", "materials", "finishes", "notes", "name"]) if (p[k] != null) combined[k] = p[k];
           }
           const building = mergePatch(b.building, combined);
           const first = patches.find(p => p.summary) || {};
@@ -327,3 +362,4 @@ export function sketchRoutes(limit) {
 
   return r;
 }
+export { mergePatch };

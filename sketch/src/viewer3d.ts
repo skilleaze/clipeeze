@@ -1,6 +1,8 @@
 // Interactive 3D view: orbit around the building or walk through it at eye height.
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
+import { finishMaterial, glowMaterials, worldUVs } from './finishes'
 import type { Building, Pt } from './model'
 import { buildingBounds, levelOf, wallDir } from './model'
 import type { BuildOpts, WallSolid } from './build3d'
@@ -8,6 +10,14 @@ import { buildScene } from './build3d'
 import { gaps, outsideSign } from './plan2d'
 
 export type ViewMode = 'orbit' | 'walk'
+export type LightMode = 'day' | 'golden' | 'night'
+
+const sky = (top: string, mid: string, bot: string) => { const c = document.createElement('canvas'); c.width = 4; c.height = 512; const g = c.getContext('2d')!; const gr = g.createLinearGradient(0, 0, 0, 512); gr.addColorStop(0, top); gr.addColorStop(0.62, mid); gr.addColorStop(1, bot); g.fillStyle = gr; g.fillRect(0, 0, 4, 512); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t }
+const LIGHTS: Record<LightMode, { sky: [string, string, string]; fog: string; hemi: [string, string, number]; sun: [string, number, [number, number, number]]; env: number; exp: number; lamps: number; glow: number; glass: number }> = {
+  day: { sky: ['#7fa7cf', '#c6d9e6', '#e8eee9'], fog: '#dce6ea', hemi: ['#e4eef7', '#b9a98a', 1.0], sun: ['#fff2df', 3.0, [-0.6, 0.85, 0.75]], env: 0.35, exp: 1.15, lamps: 0, glow: 0.15, glass: 0 },
+  golden: { sky: ['#3d5a86', '#d9967a', '#f1c28f'], fog: '#e3b48f', hemi: ['#f2c9a8', '#8a7560', 0.75], sun: ['#ffa860', 2.4, [0.85, 0.28, 0.6]], env: 0.25, exp: 1.05, lamps: 0.55, glow: 1.4, glass: 0.35 },
+  night: { sky: ['#060b18', '#13213d', '#273a5a'], fog: '#16233b', hemi: ['#5a72a6', '#16181d', 0.22], sun: ['#9fb4e0', 0.35, [-0.4, 0.7, 0.3]], env: 0.06, exp: 1.25, lamps: 1, glow: 3.2, glass: 0.75 },
+}
 const EYE = 1.6, RADIUS = 0.25, SPEED = 2.2
 
 export class Viewer {
@@ -28,6 +38,11 @@ export class Viewer {
   private sun: THREE.DirectionalLight
   private ambient: THREE.AmbientLight
   private ground: THREE.Mesh
+  private hemi: THREE.HemisphereLight
+  private lamps: THREE.PointLight[] = []
+  light: LightMode = 'day'
+  private span = 20
+  private centre = new THREE.Vector3()
   onModeChange?: (m: ViewMode) => void
   touchMove = { f: 0, r: 0 }
 
@@ -43,20 +58,26 @@ export class Viewer {
     el.appendChild(this.renderer.domElement)
     this.renderer.domElement.style.display = 'block'
     this.renderer.domElement.style.touchAction = 'none'
-    this.scene.background = new THREE.Color('#dfe8ef')
-    this.scene.fog = new THREE.Fog('#dfe8ef', 80, 260)
-    this.scene.add(new THREE.HemisphereLight('#f4f7fb', '#8b8b7a', 1.6))
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace
+    const pmrem = new THREE.PMREMGenerator(this.renderer)
+    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture
+    pmrem.dispose()
+    this.hemi = new THREE.HemisphereLight('#e4eef7', '#b9a98a', 1.0)
+    this.scene.add(this.hemi)
     this.ambient = new THREE.AmbientLight('#fff8ee', 0.15)
     this.scene.add(this.ambient)
     this.sun = new THREE.DirectionalLight('#fff4e2', 2.6)
     this.sun.castShadow = true
-    this.sun.shadow.mapSize.set(2048, 2048)
-    this.sun.shadow.bias = -0.0004
-    this.sun.shadow.normalBias = 0.02
+    const small = Math.min(window.innerWidth, window.innerHeight) < 700
+    this.sun.shadow.mapSize.set(small ? 2048 : 4096, small ? 2048 : 4096)
+    this.sun.shadow.bias = -0.0006
+    this.sun.shadow.normalBias = 0.04
     this.scene.add(this.sun, this.sun.target)
-    this.ground = new THREE.Mesh(new THREE.CircleGeometry(400, 64), new THREE.MeshStandardMaterial({ color: '#8fae6b', roughness: 1 }))
-    this.ground.rotation.x = -Math.PI / 2; this.ground.position.y = -0.36; this.ground.receiveShadow = true; this.ground.name = 'Ground'
+    this.ground = new THREE.Mesh(new THREE.CircleGeometry(400, 64), finishMaterial('grass', '#8a9a62'))
+    this.ground.rotation.x = -Math.PI / 2; this.ground.position.y = -0.005; this.ground.receiveShadow = true; this.ground.name = 'Ground'
     this.scene.add(this.ground)
+    worldUVs(this.ground)
+    this.setLight('day')
     this.orbit = new OrbitControls(this.camera, this.renderer.domElement)
     this.orbit.enableDamping = true
     this.orbit.maxPolarAngle = Math.PI * 0.495
@@ -74,14 +95,39 @@ export class Viewer {
     const { root, solids } = buildScene(b, { ...opts, ceilings: this.mode === 'walk' || opts.ceilings })
     this.model = root; this.solids = solids
     this.scene.add(root)
-    ;(this.ground.material as THREE.MeshStandardMaterial).color.set(b.materials.ground)
-    const bb = buildingBounds(b)
-    const cx = (bb.minX + bb.maxX) / 2, cy = (bb.minY + bb.maxY) / 2, size = Math.max(8, bb.maxX - bb.minX, bb.maxY - bb.minY)
-    const sh = this.sun.shadow.camera as THREE.OrthographicCamera
-    sh.left = sh.bottom = -size; sh.right = sh.top = size; sh.near = 1; sh.far = size * 6; sh.updateProjectionMatrix()
-    this.sun.position.set(cx + size * 0.9, size * 1.6, -cy + size * 1.2)
-    this.sun.target.position.set(cx, 0, -cy)
+    const gm = this.ground.material as THREE.MeshStandardMaterial
+    if (gm.color.getHexString() !== b.materials.ground.slice(1)) { this.ground.material = finishMaterial(b.finishes.ground ?? 'grass', b.materials.ground); worldUVs(this.ground) }
+    // Fit the sun's shadow to everything that was built, site details included.
+    const box3 = new THREE.Box3().setFromObject(root)
+    if (!box3.isEmpty()) { box3.getCenter(this.centre); this.span = Math.max(8, box3.max.x - box3.min.x, box3.max.z - box3.min.z) * 0.62 }
+    // Night lamps from the light details.
+    for (const l of this.lamps) this.scene.remove(l)
+    this.lamps = ((root.userData.lights ?? []) as { p: THREE.Vector3; kind: string }[]).slice(0, 24).map(l => {
+      const pl = new THREE.PointLight('#ffc27a', 0, l.kind === 'pole' ? 9 : 5, 1.6); pl.position.copy(l.p).add(new THREE.Vector3(0, l.kind === 'bollard' ? 0.1 : -0.15, 0)); pl.userData.base = l.kind === 'strip' ? 4 : l.kind === 'down' ? 7 : 6; this.scene.add(pl); return pl
+    })
+    this.setLight(this.light)
     if (first || !opts.keepCamera) this.frame()
+  }
+
+  /** Day, golden hour or night: sky, sun, reflections, window glow and lamps. */
+  setLight(m: LightMode) {
+    this.light = m
+    const L = LIGHTS[m]
+    const bg = this.scene.background as THREE.Texture | null; bg?.dispose?.()
+    this.scene.background = sky(...L.sky)
+    this.scene.fog = new THREE.Fog(L.fog, Math.max(60, this.span * 5), Math.max(220, this.span * 14))
+    this.hemi.color.set(L.hemi[0]); this.hemi.groundColor.set(L.hemi[1]); this.hemi.intensity = L.hemi[2]
+    this.sun.color.set(L.sun[0]); this.sun.intensity = L.sun[1]
+    const c = this.centre, sp = this.span, dir = L.sun[2]
+    this.sun.position.set(c.x + dir[0] * sp * 3, dir[1] * sp * 3, c.z + dir[2] * sp * 3)
+    this.sun.target.position.set(c.x, 0, c.z)
+    const sh = this.sun.shadow.camera as THREE.OrthographicCamera
+    sh.left = sh.bottom = -sp * 1.15; sh.right = sh.top = sp * 1.15; sh.near = 0.5; sh.far = sp * 8; sh.updateProjectionMatrix()
+    ;(this.scene as unknown as { environmentIntensity: number }).environmentIntensity = L.env
+    this.renderer.toneMappingExposure = L.exp
+    for (const l of this.lamps) l.intensity = (l.userData.base ?? 6) * L.lamps
+    for (const mm of glowMaterials()) mm.emissiveIntensity = mm.userData.glow === 'glass' ? L.glass : L.glow
+    this.ambient.intensity = this.mode === 'walk' ? (m === 'night' ? 0.5 : 1.1) : 0.12
   }
 
   /** Classic three-quarter view of the front of the building. */
@@ -111,7 +157,7 @@ export class Viewer {
     if (m === this.mode) return
     this.mode = m
     this.orbit.enabled = m === 'orbit'
-    this.ambient.intensity = m === 'walk' ? 1.1 : 0.15
+    this.setLight(this.light)
     if (m === 'walk') this.enterWalk()
     else this.frame()
     this.onModeChange?.(m)

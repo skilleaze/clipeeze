@@ -1,3 +1,4 @@
+import { fileToPdf } from './upload'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { AiImage } from './api'
 import { ApiError, download, draft, fileName, fileToImage, videoFrames } from './api'
@@ -15,6 +16,7 @@ export interface Start { sketch?: string; prompt?: string }
 interface Attachment { id: string; role: AiImage['role']; data: string; name: string; video?: boolean }
 
 const SUGGESTIONS = [
+  'Make the 3D realistic: add columns, bands, balconies, steps, real finishes and the garden, wall and gate',
   'Add a second floor with 3 bedrooms and a family lounge',
   'Make the front facade full height glass',
   'Change the roof to a hip roof with grey tiles',
@@ -87,7 +89,7 @@ export default function Editor({ initial, start, onSaved, onNeed, onCharged }: {
   async function run(prompt: string, images: Attachment[]) {
     if (busy !== null) return
     const sketch = images.find(i => i.role === 'sketch')
-    say({ role: 'user', text: prompt || (sketch ? 'Convert my sketch into a measured plan.' : 'Use these references.'), images: images.filter(i => !i.video || i.role === 'frame').slice(0, 4).map(i => i.data) })
+    say({ role: 'user', text: prompt || (sketch ? 'Convert my sketch into a measured plan.' : 'Use these references.'), images: images.filter(i => !i.video || i.role === 'frame').slice(0, 4).map(i => i.data.startsWith('data:application/pdf') ? 'data:application/pdf;base64,' : i.data) })
     setBusy(0)
     const ctrl = new AbortController(); abort.current = ctrl
     try {
@@ -124,6 +126,9 @@ export default function Editor({ initial, start, onSaved, onNeed, onCharged }: {
           setAtts(a => [...a, ...frames.map(d => ({ id: newId(), role: 'frame' as const, data: d, name: f.name, video: true }))].slice(0, 8))
         } else if (f.type.startsWith('image/')) {
           const d = await fileToImage(f, b ? 1280 : 2000)
+          setAtts(a => [...a, { id: newId(), role: (b ? 'reference' : 'sketch') as AiImage['role'], data: d, name: f.name }].slice(0, 8))
+        } else if (f.type === 'application/pdf') {
+          const d = await fileToPdf(f)
           setAtts(a => [...a, { id: newId(), role: (b ? 'reference' : 'sketch') as AiImage['role'], data: d, name: f.name }].slice(0, 8))
         }
       } catch (e) { setNote((e as Error).message) }
@@ -188,7 +193,7 @@ export default function Editor({ initial, start, onSaved, onNeed, onCharged }: {
           )}
           {p.messages.map(m => (
             <div key={m.id} className={`msg ${m.role}`}>
-              {m.images?.length ? <div className="imgs">{m.images.map((s, i) => <img key={i} src={s} alt="" />)}</div> : null}
+              {m.images?.length ? <div className="imgs">{m.images.map((s, i) => s.startsWith('data:application/pdf') ? <span key={i} className="pdfchip">PDF</span> : <img key={i} src={s} alt="" />)}</div> : null}
               <p>{m.text}</p>
               {m.assumptions?.length ? <details><summary>What I assumed ({m.assumptions.length})</summary><ul>{m.assumptions.map((a, i) => <li key={i}>{a}</li>)}</ul></details> : null}
             </div>
@@ -206,7 +211,7 @@ export default function Editor({ initial, start, onSaved, onNeed, onCharged }: {
         </div>
         <div className="composer">
           {atts.length > 0 && <div className="atts">{atts.map(a => (
-            <span key={a.id} className="att"><img src={a.data} alt="" /><em>{a.role === 'sketch' ? 'Sketch' : a.role === 'frame' ? 'Video' : 'Reference'}</em><button onClick={() => setAtts(x => x.filter(y => y.id !== a.id))}>×</button></span>
+            <span key={a.id} className="att">{a.data.startsWith('data:application/pdf') ? <span className="pdfchip">PDF</span> : <img src={a.data} alt="" />}<em>{a.role === 'sketch' ? 'Sketch' : a.role === 'frame' ? 'Video' : 'Reference'}</em><button onClick={() => setAtts(x => x.filter(y => y.id !== a.id))}>×</button></span>
           ))}</div>}
           <textarea value={text} onChange={e => setText(e.target.value)} rows={3} disabled={busy !== null}
             placeholder={b ? 'Ask for a change: "move the kitchen to the back", "make bedroom 2 bigger", or add reference photos…' : 'Describe the building, or attach your sketch…'}
@@ -215,7 +220,7 @@ export default function Editor({ initial, start, onSaved, onNeed, onCharged }: {
             <button className="icon" title="Attach a sketch, reference photo or video" onClick={() => file.current?.click()} disabled={busy !== null}>
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 11.5 12.5 20a5 5 0 0 1-7-7l9-9a3.5 3.5 0 0 1 5 5l-9 9a2 2 0 0 1-3-3l8-8" /></svg>
             </button>
-            <input ref={file} type="file" accept="image/*,video/*" multiple hidden onChange={e => { addFiles(e.target.files); e.target.value = '' }} />
+            <input ref={file} type="file" accept="image/*,video/*,application/pdf" multiple hidden onChange={e => { addFiles(e.target.files); e.target.value = '' }} />
             <span className="fine">{b ? 'Photos and videos are used as references' : 'Your sketch is read by Claude'}</span>
             <div className="grow" />
             <button className="primary" onClick={send} disabled={busy !== null || (!text.trim() && !atts.length)}>{b ? 'Apply' : 'Draw plan'}</button>
