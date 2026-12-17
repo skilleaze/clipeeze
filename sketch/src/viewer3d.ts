@@ -1,28 +1,25 @@
 // Interactive 3D view: orbit around the building or walk through it at eye height.
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
-import { finishMaterial, glowMaterials, worldUVs } from './finishes'
+import { Studio } from './studio'
+import type { LightMode } from './studio'
 import type { Building, Pt } from './model'
 import { buildingBounds, levelOf, wallDir } from './model'
 import type { BuildOpts, WallSolid } from './build3d'
 import { buildScene } from './build3d'
 import { gaps, outsideSign } from './plan2d'
+import { autoViews, frontOf } from './renders'
+import { SITE } from './details3d'
 
 export type ViewMode = 'orbit' | 'walk'
-export type LightMode = 'day' | 'golden' | 'night'
+export type { LightMode }
 
-const sky = (top: string, mid: string, bot: string) => { const c = document.createElement('canvas'); c.width = 4; c.height = 512; const g = c.getContext('2d')!; const gr = g.createLinearGradient(0, 0, 0, 512); gr.addColorStop(0, top); gr.addColorStop(0.62, mid); gr.addColorStop(1, bot); g.fillStyle = gr; g.fillRect(0, 0, 4, 512); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t }
-const LIGHTS: Record<LightMode, { sky: [string, string, string]; fog: string; hemi: [string, string, number]; sun: [string, number, [number, number, number]]; env: number; exp: number; lamps: number; glow: number; glass: number }> = {
-  day: { sky: ['#7fa7cf', '#c6d9e6', '#e8eee9'], fog: '#dce6ea', hemi: ['#e4eef7', '#b9a98a', 1.0], sun: ['#fff2df', 3.0, [-0.6, 0.85, 0.75]], env: 0.35, exp: 1.15, lamps: 0, glow: 0.15, glass: 0 },
-  golden: { sky: ['#3d5a86', '#d9967a', '#f1c28f'], fog: '#e3b48f', hemi: ['#f2c9a8', '#8a7560', 0.75], sun: ['#ffa860', 2.4, [0.85, 0.28, 0.6]], env: 0.25, exp: 1.05, lamps: 0.55, glow: 1.4, glass: 0.35 },
-  night: { sky: ['#060b18', '#13213d', '#273a5a'], fog: '#16233b', hemi: ['#5a72a6', '#16181d', 0.22], sun: ['#9fb4e0', 0.35, [-0.4, 0.7, 0.3]], env: 0.06, exp: 1.25, lamps: 1, glow: 3.2, glass: 0.75 },
-}
 const EYE = 1.6, RADIUS = 0.25, SPEED = 2.2
 
 export class Viewer {
   renderer: THREE.WebGLRenderer
-  scene = new THREE.Scene()
+  studio: Studio
+  scene: THREE.Scene
   camera = new THREE.PerspectiveCamera(55, 1, 0.05, 2000)
   orbit: OrbitControls
   model: THREE.Group | null = null
@@ -35,14 +32,12 @@ export class Viewer {
   private drag: { x: number; y: number } | null = null
   private raf = 0; private last = performance.now()
   private ro: ResizeObserver
-  private sun: THREE.DirectionalLight
-  private ambient: THREE.AmbientLight
-  private ground: THREE.Mesh
-  private hemi: THREE.HemisphereLight
-  private lamps: THREE.PointLight[] = []
-  light: LightMode = 'day'
-  private span = 20
-  private centre = new THREE.Vector3()
+  get light(): LightMode { return this.studio.light }
+  /** Orthographic camera for true elevations and the bird's-eye plan view; null in normal 3D. */
+  ortho: THREE.OrthographicCamera | null = null
+  private orthoControls: OrbitControls | null = null
+  view = 'free'
+  get active(): THREE.PerspectiveCamera | THREE.OrthographicCamera { return this.ortho ?? this.camera }
   onModeChange?: (m: ViewMode) => void
   touchMove = { f: 0, r: 0 }
 
@@ -50,7 +45,7 @@ export class Viewer {
   constructor(el: HTMLElement) {
     this.el = el
     this.renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true })
-    this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio))
+    this.renderer.setPixelRatio(Math.min(1.5, window.devicePixelRatio))
     this.renderer.shadowMap.enabled = true
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping
@@ -58,26 +53,10 @@ export class Viewer {
     el.appendChild(this.renderer.domElement)
     this.renderer.domElement.style.display = 'block'
     this.renderer.domElement.style.touchAction = 'none'
-    this.renderer.outputColorSpace = THREE.SRGBColorSpace
-    const pmrem = new THREE.PMREMGenerator(this.renderer)
-    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture
-    pmrem.dispose()
-    this.hemi = new THREE.HemisphereLight('#e4eef7', '#b9a98a', 1.0)
-    this.scene.add(this.hemi)
-    this.ambient = new THREE.AmbientLight('#fff8ee', 0.15)
-    this.scene.add(this.ambient)
-    this.sun = new THREE.DirectionalLight('#fff4e2', 2.6)
-    this.sun.castShadow = true
     const small = Math.min(window.innerWidth, window.innerHeight) < 700
-    this.sun.shadow.mapSize.set(small ? 2048 : 4096, small ? 2048 : 4096)
-    this.sun.shadow.bias = -0.0006
-    this.sun.shadow.normalBias = 0.04
-    this.scene.add(this.sun, this.sun.target)
-    this.ground = new THREE.Mesh(new THREE.CircleGeometry(400, 64), finishMaterial('grass', '#8a9a62'))
-    this.ground.rotation.x = -Math.PI / 2; this.ground.position.y = -0.005; this.ground.receiveShadow = true; this.ground.name = 'Ground'
-    this.scene.add(this.ground)
-    worldUVs(this.ground)
-    this.setLight('day')
+    // Phones skip ambient occlusion and bloom to stay smooth; stills still use the full chain.
+    this.studio = new Studio(this.renderer, { shadow: small ? 2048 : 4096, quality: !small })
+    this.scene = this.studio.scene
     this.orbit = new OrbitControls(this.camera, this.renderer.domElement)
     this.orbit.enableDamping = true
     this.orbit.maxPolarAngle = Math.PI * 0.495
@@ -94,41 +73,13 @@ export class Viewer {
     if (this.model) { this.scene.remove(this.model); disposeTree(this.model) }
     const { root, solids } = buildScene(b, { ...opts, ceilings: this.mode === 'walk' || opts.ceilings })
     this.model = root; this.solids = solids
-    this.scene.add(root)
-    const gm = this.ground.material as THREE.MeshStandardMaterial
-    if (gm.color.getHexString() !== b.materials.ground.slice(1)) { this.ground.material = finishMaterial(b.finishes.ground ?? 'grass', b.materials.ground); worldUVs(this.ground) }
-    // Fit the sun's shadow to everything that was built, site details included.
-    const box3 = new THREE.Box3().setFromObject(root)
-    if (!box3.isEmpty()) { box3.getCenter(this.centre); this.span = Math.max(8, box3.max.x - box3.min.x, box3.max.z - box3.min.z) * 0.62 }
-    // Night lamps from the light details.
-    for (const l of this.lamps) this.scene.remove(l)
-    this.lamps = ((root.userData.lights ?? []) as { p: THREE.Vector3; kind: string }[]).slice(0, 24).map(l => {
-      const pl = new THREE.PointLight('#ffc27a', 0, l.kind === 'pole' ? 9 : 5, 1.6); pl.position.copy(l.p).add(new THREE.Vector3(0, l.kind === 'bollard' ? 0.1 : -0.15, 0)); pl.userData.base = l.kind === 'strip' ? 4 : l.kind === 'down' ? 7 : 6; this.scene.add(pl); return pl
-    })
-    this.setLight(this.light)
+    this.studio.place(root, b)
+    if (this.ortho) { this.hiddenSite = []; this.goView(this.view) }
     if (first || !opts.keepCamera) this.frame()
   }
 
   /** Day, golden hour or night: sky, sun, reflections, window glow and lamps. */
-  setLight(m: LightMode) {
-    this.light = m
-    const L = LIGHTS[m]
-    const bg = this.scene.background as THREE.Texture | null; bg?.dispose?.()
-    this.scene.background = sky(...L.sky)
-    this.scene.fog = new THREE.Fog(L.fog, Math.max(60, this.span * 5), Math.max(220, this.span * 14))
-    this.hemi.color.set(L.hemi[0]); this.hemi.groundColor.set(L.hemi[1]); this.hemi.intensity = L.hemi[2]
-    this.sun.color.set(L.sun[0]); this.sun.intensity = L.sun[1]
-    const c = this.centre, sp = this.span, dir = L.sun[2]
-    this.sun.position.set(c.x + dir[0] * sp * 3, dir[1] * sp * 3, c.z + dir[2] * sp * 3)
-    this.sun.target.position.set(c.x, 0, c.z)
-    const sh = this.sun.shadow.camera as THREE.OrthographicCamera
-    sh.left = sh.bottom = -sp * 1.15; sh.right = sh.top = sp * 1.15; sh.near = 0.5; sh.far = sp * 8; sh.updateProjectionMatrix()
-    ;(this.scene as unknown as { environmentIntensity: number }).environmentIntensity = L.env
-    this.renderer.toneMappingExposure = L.exp
-    for (const l of this.lamps) l.intensity = (l.userData.base ?? 6) * L.lamps
-    for (const mm of glowMaterials()) mm.emissiveIntensity = mm.userData.glow === 'glass' ? L.glass : L.glow
-    this.ambient.intensity = this.mode === 'walk' ? (m === 'night' ? 0.5 : 1.1) : 0.12
-  }
+  setLight(m: LightMode) { this.studio.setLight(m, this.mode === 'walk') }
 
   /** Classic three-quarter view of the front of the building. */
   frame() {
@@ -154,6 +105,7 @@ export class Viewer {
   }
 
   setMode(m: ViewMode) {
+    this.leaveOrtho()
     if (m === this.mode) return
     this.mode = m
     this.orbit.enabled = m === 'orbit'
@@ -255,9 +207,11 @@ export class Viewer {
   private loop = () => {
     this.raf = requestAnimationFrame(this.loop)
     const now = performance.now(), dt = Math.min(0.05, (now - this.last) / 1000); this.last = now
-    if (this.mode === 'orbit') this.orbit.update()
+    if (this.ortho) this.orthoControls?.update()
+    else if (this.mode === 'orbit') this.orbit.update()
     else this.step(dt)
-    this.renderer.render(this.scene, this.camera)
+    const sz = this.renderer.getSize(new THREE.Vector2())
+    this.studio.render(this.active, sz.x, sz.y)
   }
 
   resize() {
@@ -265,6 +219,106 @@ export class Viewer {
     this.renderer.setSize(w, h, false)
     this.renderer.domElement.style.width = '100%'; this.renderer.domElement.style.height = '100%'
     this.camera.aspect = w / h; this.camera.updateProjectionMatrix()
+    if (this.ortho) this.fitOrtho()
+  }
+
+  /** The building's own bounds in 3D (site trees, walls and cars left out), for framing elevations. */
+  private buildingBox() {
+    const box = new THREE.Box3(), b = this.building
+    if (!this.model || !b) return box
+    const siteIds = new Set(b.details.filter(d => SITE.includes(d.type)).map(d => d.id))
+    for (const c of this.model.children) if (!siteIds.has(c.userData.detail)) box.expandByObject(c)
+    return box
+  }
+
+  private hiddenSite: THREE.Object3D[] = []
+  private leaveOrtho() {
+    for (const o of this.hiddenSite) o.visible = true
+    this.hiddenSite = []
+    if (!this.ortho) return
+    this.orthoControls?.dispose(); this.orthoControls = null; this.ortho = null
+    this.orbit.enabled = this.mode === 'orbit'
+    this.studio.setLight(this.studio.light, this.mode === 'walk')
+  }
+  private orthoBox = new THREE.Box3(); private orthoDir = new THREE.Vector3()
+  private fitOrtho() {
+    const o = this.ortho; if (!o) return
+    const box = this.orthoBox, d = this.orthoDir
+    const up = o.up.clone(), right = new THREE.Vector3().crossVectors(d.clone().negate(), up).normalize().negate()
+    const corners = [0, 1, 2, 3, 4, 5, 6, 7].map(i => new THREE.Vector3(i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z))
+    const c = box.getCenter(new THREE.Vector3())
+    let w = 0, h = 0
+    for (const p of corners) { const v = p.clone().sub(c); w = Math.max(w, Math.abs(v.dot(right))); h = Math.max(h, Math.abs(v.dot(up))) }
+    const sz = this.renderer.getSize(new THREE.Vector2()), aspect = sz.x / Math.max(1, sz.y)
+    w *= 1.12; h *= 1.12
+    if (w / h > aspect) h = w / aspect; else w = h * aspect
+    o.left = -w; o.right = w; o.top = h; o.bottom = -h; o.near = 0.1; o.far = 2000; o.updateProjectionMatrix()
+  }
+
+  /** Standard architectural views: elevations (true orthographic), two-point perspectives, aerial, bird's-eye and every room. */
+  goView(id: string) {
+    const b = this.building; if (!b || !this.model) return
+    this.view = id
+    const box = this.buildingBox(); if (box.isEmpty()) return
+    const c = box.getCenter(new THREE.Vector3()), size = box.getSize(new THREE.Vector3())
+    const f = frontOf(b), front = new THREE.Vector3(f[0], 0, -f[1]), side = new THREE.Vector3(f[1], 0, f[0]) // side: the building's left as seen from the front
+    if (id.startsWith('room-')) {
+      const v = autoViews(b).find(x => x.id === id); if (!v) return
+      this.leaveOrtho()
+      const li = [...b.levels].sort((x, y) => x.elevation - y.elevation).findIndex(l => l.elevation <= v.pos[2] && v.pos[2] < l.elevation + l.height + 0.3)
+      if (this.mode !== 'walk') { this.walkLevel = Math.max(0, li); this.setMode('walk') }
+      this.walkPose(v.pos, v.target, Math.max(0, li))
+      return
+    }
+    if (['front', 'rear', 'left', 'right', 'birds'].includes(id)) {
+      if (this.mode === 'walk') this.setMode('orbit')
+      this.leaveOrtho()
+      const dir = id === 'front' ? front : id === 'rear' ? front.clone().negate() : id === 'left' ? side.clone() : id === 'right' ? side.clone().negate() : new THREE.Vector3(0, 1, 0)
+      const o = new THREE.OrthographicCamera(-10, 10, 10, -10, 0.1, 2000)
+      if (id === 'birds') o.up.set(0, 0, -1)
+      o.position.copy(c).addScaledVector(dir, Math.max(size.x, size.y, size.z) * 2 + 20); o.lookAt(c)
+      this.ortho = o; this.orthoBox = box.clone(); this.orthoDir = dir.clone()
+      this.fitOrtho()
+      this.orbit.enabled = false
+      this.orthoControls = new OrbitControls(o, this.renderer.domElement); this.orthoControls.enableRotate = false; this.orthoControls.target.copy(c); this.orthoControls.screenSpacePanning = true
+      this.scene.fog = null
+      // Elevations show the building itself: the compound wall, trees and cars in front are hidden.
+      if (id !== 'birds') {
+        const siteIds = new Set(b.details.filter(d => SITE.includes(d.type)).map(d => d.id))
+        this.hiddenSite = this.model.children.filter(ch => siteIds.has(ch.userData.detail))
+        for (const o of this.hiddenSite) o.visible = false
+      }
+      return
+    }
+    if (this.mode === 'walk') this.setMode('orbit')
+    this.leaveOrtho()
+    const span = Math.max(size.x, size.z), H = size.y
+    if (id === 'aerial') {
+      const d = front.clone().multiplyScalar(0.75).add(side.clone().multiplyScalar(-0.65)).normalize()
+      this.camera.fov = 40; this.camera.updateProjectionMatrix()
+      this.orbit.target.copy(c)
+      this.camera.position.copy(c).addScaledVector(d, span * 1.35 + 8).add(new THREE.Vector3(0, span * 0.95 + H, 0))
+    } else {
+      // Two-point perspective: the camera looks level, so verticals stay vertical, like an architectural photo.
+      const s = id === 'persp-right' ? -1 : 1
+      const d = front.clone().multiplyScalar(0.82).add(side.clone().multiplyScalar(0.58 * s)).normalize()
+      const fov = 40; this.camera.fov = fov; this.camera.updateProjectionMatrix()
+      const fitH = (H * 0.62) / Math.tan((fov / 2) * Math.PI / 180), fitW = (span * 0.62) / Math.tan((fov / 2) * Math.PI / 180) / Math.max(1, this.camera.aspect)
+      const dist = Math.max(fitH, fitW) + span * 0.35
+      const eye = Math.max(1.6, H * 0.42)
+      this.orbit.target.set(c.x, eye, c.z)
+      this.camera.position.set(c.x, eye, c.z).addScaledVector(d, dist)
+    }
+    this.camera.lookAt(this.orbit.target); this.orbit.update()
+  }
+
+  /** Stand in walk mode at a point (plan x, y, height) looking at another. */
+  walkPose(pos: [number, number, number], target: [number, number, number], levelIndex = this.walkLevel) {
+    this.walkLevel = levelIndex
+    this.camera.position.set(pos[0], pos[2], -pos[1])
+    this.yaw = Math.atan2(-(target[0] - pos[0]), (target[1] - pos[1]))
+    this.pitch = Math.atan2(target[2] - pos[2], Math.hypot(target[0] - pos[0], target[1] - pos[1]))
+    this.applyLook()
   }
 
   /** Current camera in plan coordinates, for making a render of exactly this view. */
@@ -275,15 +329,17 @@ export class Viewer {
     return { pos: [c.x, -c.z, c.y] as [number, number, number], target: [t.x, -t.z, t.y] as [number, number, number], fov: this.camera.fov, interior: this.mode === 'walk' }
   }
 
-  snapshot(): string {
-    this.renderer.render(this.scene, this.camera)
+  snapshot(w?: number, h?: number): string {
+    if (w && h) return this.studio.still(this.active, w, h)
+    const sz = this.renderer.getSize(new THREE.Vector2())
+    this.studio.render(this.active, sz.x, sz.y)
     return this.renderer.domElement.toDataURL('image/jpeg', 0.92)
   }
 
   dispose() {
     cancelAnimationFrame(this.raf); this.ro.disconnect(); this.unbind(); this.orbit.dispose()
     if (this.model) disposeTree(this.model)
-    this.renderer.dispose(); this.renderer.domElement.remove()
+    this.studio.dispose(); this.renderer.dispose(); this.renderer.domElement.remove()
   }
 }
 

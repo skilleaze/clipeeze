@@ -3,27 +3,27 @@ import type { ApiError } from './api'
 import { authHeaders, download, fileName } from './api'
 import type { Building } from './model'
 import type { Render, View } from './renders'
-import { autoViews, captureViews, filmOrder, generate, joinFilm, RENDER_MODELS, renderPrompt, STYLES, transitionPrompt, VIDEO_MODEL, videoPrompt } from './renders'
+import { autoViews, captureViews, filmOrder, generate, joinFilm, looksLikePhoto, RENDER_MODELS, renderPrompt, STYLES, transitionPrompt, VIDEO_MODEL, videoPrompt } from './renders'
 import { saveFilm } from './cloud'
 import { newId } from './store'
 
 /** Renders tab: pick views, choose a style, and turn the 3D model into photos and short videos. */
-export default function RenderPanel({ building, renders, customViews, name, projectId, onAdd, onRemoveView, onNeed, onCharged }: {
-  building: Building; renders: Render[]; customViews: View[]; name: string; projectId: string
+export default function RenderPanel({ building, renders, customViews, name, projectId, sources, onAdd, onRemoveView, onNeed, onCharged }: {
+  building: Building; renders: Render[]; customViews: View[]; name: string; projectId: string; sources?: string[]
   onAdd: (r: Render) => void; onRemoveView: (id: string) => void; onNeed: (code: string) => void; onCharged: () => void
 }) {
   const views = useMemo(() => [...customViews, ...autoViews(building)], [building, customViews])
   const [clay, setClay] = useState<Record<string, string>>({})
   const [picked, setPicked] = useState<Set<string>>(new Set())
   const [style, setStyle] = useState(STYLES[0].text)
-  const [model, setModel] = useState(RENDER_MODELS[0].id)
+  const [model, setModel] = useState(RENDER_MODELS[0].label)
   const [jobs, setJobs] = useState<Record<string, { kind: 'image' | 'video'; s: number; error?: string }>>({})
   const [open, setOpen] = useState<Render | null>(null)
   const [film, setFilm] = useState<{ step: string; done: number; total: number; error?: string } | null>(null)
 
   // Plain 3D images of every camera, redrawn when the design changes.
   useEffect(() => {
-    const t = setTimeout(() => { try { setClay(captureViews(building, views, 672, 384)) } catch { /* no WebGL */ } }, 50)
+    const t = setTimeout(() => { try { setClay(captureViews(building, views, 672, 384, 'day', false)) } catch { /* no WebGL */ } }, 50)
     return () => clearTimeout(t)
   }, [building, views])
   useEffect(() => { setPicked(p => p.size ? p : new Set(['ext-front', ...views.filter(v => v.kind === 'interior').slice(0, 2).map(v => v.id)])) }, [views])
@@ -38,10 +38,13 @@ export default function RenderPanel({ building, renders, customViews, name, proj
     const key = `${v.id}:image`
     setJobs(j => ({ ...j, [key]: { kind: 'image', s: 0 } }))
     try {
-      const full = captureViews(building, [v])[v.id]
-      const m = RENDER_MODELS.find(x => x.id === model) ?? RENDER_MODELS[0]
-      const prompt = renderPrompt(building, v, style)
-      const url = await generate({ modelId: m.id, prompt, aspect: '16:9', tier: m.tier, refImages: [full] }, s => setJobs(j => ({ ...j, [key]: { kind: 'image', s } })))
+      const night = /dusk|night|evening/i.test(style), inside = v.kind === 'interior' || !!v.interior
+      const full = v.image && v.kind === 'custom' ? v.image : captureViews(building, [v], 1536, 864, night ? (inside ? 'night' : 'golden') : 'day')[v.id]
+      const m = RENDER_MODELS.find(x => x.label === model) ?? RENDER_MODELS[0]
+      // For outside views, the user's original photo (not a drawing) guides the materials.
+      const photo = !inside && sources?.length ? (await Promise.all(sources.map(async d => (await looksLikePhoto(d)) ? d : null))).find(Boolean) ?? null : null
+      const prompt = renderPrompt(building, v, style, !!photo)
+      const url = await generate({ modelId: m.id, prompt, aspect: '16:9', tier: m.tier, refImages: photo ? [full, photo] : [full] }, s => setJobs(j => ({ ...j, [key]: { kind: 'image', s } })))
       const r: Render = { id: newId(), viewId: v.id, label: v.label, kind: 'image', url, prompt: style, at: Date.now() }
       onAdd(r)
       setJobs(j => { const n = { ...j }; delete n[key]; return n })
@@ -128,7 +131,7 @@ export default function RenderPanel({ building, renders, customViews, name, proj
           <input value={style} onChange={e => setStyle(e.target.value.slice(0, 400))} placeholder="Describe materials, colours and mood…" />
         </div>
         <select value={model} onChange={e => setModel(e.target.value)} title="Render quality">
-          {RENDER_MODELS.map(m => <option key={m.id} value={m.id}>{m.label}</option>)}
+          {RENDER_MODELS.map(m => <option key={m.label} value={m.label} title={m.note}>{m.label}</option>)}
         </select>
         <button className="ghost" disabled={!picked.size} onClick={renderPicked}>Render {picked.size || ''} picked</button>
         <button className="primary" onClick={renderAll} disabled={busy}>Render all {views.length} views</button>
@@ -164,7 +167,7 @@ export default function RenderPanel({ building, renders, customViews, name, proj
           return (
             <div key={v.id} className={picked.has(v.id) ? 'vcard on' : 'vcard'}>
               <div className="vimg" onClick={() => setPicked(p => { const n = new Set(p); if (n.has(v.id)) n.delete(v.id); else n.add(v.id); return n })}>
-                {vid ? <video src={vid.url} autoPlay muted loop playsInline /> : img ? <img src={img.url} alt={v.label} /> : clay[v.id] ? <img src={clay[v.id]} alt={v.label} className="clay" /> : <span className="fine">Preparing…</span>}
+                {vid ? <video src={vid.url} autoPlay muted loop playsInline /> : img ? <img src={img.url} alt={v.label} /> : (v.image ?? clay[v.id]) ? <img src={v.image ?? clay[v.id]} alt={v.label} className="clay" /> : <span className="fine">Preparing…</span>}
                 <span className="check">{picked.has(v.id) ? '✓' : ''}</span>
                 {(ji && !ji.error) || (jv && !jv.error) ? <div className="vbusy"><div className="spinner" /><span>{jv && !jv.error ? 'Making video' : 'Rendering'}… {(jv ?? ji)!.s}s</span></div> : null}
               </div>

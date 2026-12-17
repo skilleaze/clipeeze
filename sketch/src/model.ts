@@ -24,16 +24,16 @@ export interface Opening {
   /** Vertical glazing bars and a horizontal bar, for realistic windows. */
   mullions?: number; transom?: boolean
 }
-export interface Room { id: string; level: string; name: string; polygon: Pt[]; floor?: string }
-export interface Furniture { id: string; level: string; type: string; x: number; y: number; w: number; d: number; h?: number; rotation?: number }
+export interface Room { id: string; level: string; name: string; polygon: Pt[]; floor?: string; finish?: Finish; wall?: string }
+export interface Furniture { id: string; level: string; type: string; x: number; y: number; w: number; d: number; h?: number; rotation?: number; color?: string; finish?: Finish }
 export interface Roof { type: 'flat' | 'gable' | 'hip' | 'none'; pitch: number; overhang: number; ridge?: 'x' | 'y'; material?: string; outline?: Pt[] }
 export interface Materials { exteriorWall: string; interiorWall: string; floor: string; roof: string; frame: string; glass: string; door: string; ground: string }
 /** Surface finishes the 3D view draws with real texture. Colours tint them. */
-export const FINISHES = ['plaster', 'smooth', 'stone', 'stone-clean', 'brick', 'wood', 'walnut', 'granite', 'marble', 'concrete', 'tile', 'charcoal', 'metal', 'gold', 'glass', 'roof-tile', 'metal-roof', 'shingle', 'pavers', 'pavers-dark', 'herringbone', 'gravel', 'grass', 'water', 'deck', 'led'] as const
+export const FINISHES = ['plaster', 'smooth', 'stone', 'stone-clean', 'brick', 'wood', 'walnut', 'granite', 'marble', 'concrete', 'tile', 'charcoal', 'metal', 'gold', 'glass', 'roof-tile', 'metal-roof', 'shingle', 'pavers', 'pavers-dark', 'herringbone', 'gravel', 'grass', 'water', 'deck', 'led', 'oak', 'fabric', 'velvet', 'leather', 'linen', 'rug', 'lacquer'] as const
 export type Finish = typeof FINISHES[number]
 
 /** Architectural and site details on top of walls and rooms: what makes the 3D look like the real building. */
-export const DETAIL_TYPES = ['column', 'band', 'arch', 'gable', 'balcony', 'railing', 'slab', 'pergola', 'steps', 'cladding', 'fence', 'gate', 'paving', 'lawn', 'pool', 'tree', 'palm', 'shrub', 'hedge', 'car', 'light', 'box', 'cylinder'] as const
+export const DETAIL_TYPES = ['stair', 'column', 'band', 'arch', 'gable', 'balcony', 'railing', 'slab', 'pergola', 'steps', 'cladding', 'fence', 'gate', 'paving', 'lawn', 'pool', 'tree', 'palm', 'shrub', 'hedge', 'car', 'light', 'box', 'cylinder'] as const
 export type DetailType = typeof DETAIL_TYPES[number]
 export interface Detail {
   id: string; type: DetailType; name?: string
@@ -49,7 +49,7 @@ export interface Detail {
   arch?: number
   light?: boolean
 }
-export interface Finishes { exteriorWall?: Finish; roof?: Finish; floor?: Finish; ground?: Finish; frame?: Finish }
+export interface Finishes { exteriorWall?: Finish; interiorWall?: Finish; roof?: Finish; floor?: Finish; ground?: Finish; frame?: Finish }
 
 export interface Building {
   name: string; client?: string; address?: string; notes?: string[]
@@ -120,7 +120,7 @@ export function normalize(input: unknown): Building {
   for (const r of (Array.isArray(m.rooms) ? m.rooms : []).slice(0, 300)) {
     const poly = (Array.isArray(r?.polygon) ? r.polygon : []).map(pt).filter(Boolean) as Pt[]
     if (poly.length < 3) continue
-    rooms.push({ id: uid(r?.id, 'R'), level: lvl(r?.level), name: str(r?.name, 'Room'), polygon: poly, floor: r?.floor ? color(r.floor, '') || undefined : undefined })
+    rooms.push({ id: uid(r?.id, 'R'), level: lvl(r?.level), name: str(r?.name, 'Room'), polygon: poly, floor: r?.floor ? color(r.floor, '') || undefined : undefined, finish: finish(r?.finish), wall: r?.wall ? color(r.wall, '') || undefined : undefined })
   }
   const furniture: Furniture[] = []
   for (const f of (Array.isArray(m.furniture) ? m.furniture : []).slice(0, 1000)) {
@@ -128,6 +128,7 @@ export function normalize(input: unknown): Building {
       id: uid(f?.id, 'F'), level: lvl(f?.level), type: str(f?.type, 'box').toLowerCase(),
       x: round(num(f?.x, 0)), y: round(num(f?.y, 0)), w: round(num(f?.w, 1, 0.1, 30)), d: round(num(f?.d, 1, 0.1, 30)),
       h: f?.h == null ? undefined : round(num(f.h, 0.8, 0.02, 10)), rotation: round(num(f?.rotation, 0, -360, 360)),
+      color: f?.color ? color(f.color, '') || undefined : undefined, finish: finish(f?.finish),
     })
   }
   const details: Detail[] = []
@@ -149,7 +150,7 @@ export function normalize(input: unknown): Building {
     const c = d?.color ? color(d.color, '') : ''; if (c) o.color = c
     if (d?.light) o.light = true
     // Drop details that lack the geometry their kind needs.
-    const needs = { point: ['column', 'tree', 'palm', 'shrub', 'car', 'light', 'cylinder'], line: ['band', 'arch', 'gable', 'railing', 'steps', 'cladding', 'fence', 'gate', 'hedge'], area: ['slab', 'pergola', 'paving', 'lawn', 'pool'] }
+    const needs = { point: ['column', 'tree', 'palm', 'shrub', 'car', 'light', 'cylinder'], line: ['stair', 'band', 'arch', 'gable', 'railing', 'steps', 'cladding', 'fence', 'gate', 'hedge'], area: ['slab', 'pergola', 'paving', 'lawn', 'pool'] }
     if (needs.point.includes(type) && !o.at) continue
     if (needs.line.includes(type) && !o.a) continue
     if (needs.area.includes(type) && !o.polygon) continue
@@ -158,7 +159,7 @@ export function normalize(input: unknown): Building {
   }
   const fin = m.finishes || {}
   const finishes: Finishes = {}
-  for (const k of ['exteriorWall', 'roof', 'floor', 'ground', 'frame'] as const) { const f = finish(fin[k]); if (f) finishes[k] = f }
+  for (const k of ['exteriorWall', 'interiorWall', 'roof', 'floor', 'ground', 'frame'] as const) { const f = finish(fin[k]); if (f) finishes[k] = f }
   const r = m.roof || {}
   const roofType = ['flat', 'gable', 'hip', 'none'].includes(r.type) ? r.type : 'flat'
   const outline = (Array.isArray(r.outline) ? r.outline : []).map(pt).filter(Boolean) as Pt[]

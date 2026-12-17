@@ -4,6 +4,7 @@ import * as THREE from 'three'
 import type { Building, Detail, Finish, Pt } from './model'
 import { buildingBounds, levelOf, polygonArea, wallDir, wallLength } from './model'
 import { finishMaterial } from './finishes'
+import { stairPlan, treadQuad } from './stairs'
 
 const V3 = (p: Pt, h: number) => new THREE.Vector3(p[0], h, -p[1])
 const len = (a: Pt, b: Pt) => Math.hypot(b[0] - a[0], b[1] - a[1])
@@ -152,6 +153,71 @@ export function buildDetails(b: Building, root: THREE.Group, levelIds: Set<strin
         break
       }
       case 'railing': railing(g, d.a!, d.b!, z, d.height ?? 1.0, d.style ?? 'metal', d); break
+      case 'stair': {
+        const sp = stairPlan(b, d); if (!sp) break
+        const treadMat = F(d, 'marble'), riserH = sp.riser, solid = !sp.floating
+        const near = (p: Pt, lvId: string) => b.walls.some(w => w.level === lvId && segDist(p, w.a, w.b) < w.thickness / 2 + 0.18)
+        const prism = (pts: Pt[], h0: number, h1: number, mat: THREE.Material, name: string) => {
+          const geo = extrude(new THREE.Shape(pts.map(p => new THREE.Vector2(p[0], p[1]))), Math.max(0.01, h1 - h0)); geo.rotateX(-Math.PI / 2); geo.translate(0, h0, 0)
+          const m = new THREE.Mesh(geo, mat); m.castShadow = m.receiveShadow = true; m.name = name; g.add(m)
+        }
+        for (const f of sp.flights) {
+          for (let k = 1; k <= f.treads; k++) {
+            const top = z + (f.firstRiser + k - 1) * riserH, q = treadQuad(f, k, sp.tread)
+            prism(q, top - (solid ? 0.03 : 0.06), top, treadMat, 'Stair tread')
+          }
+          if (solid && f.treads) {
+            // A stepped concrete flight with a sloping underside (waist), extruded across its width.
+            const T = f.treads * sp.tread, base = (f.firstRiser - 1) * riserH, waist = 0.18
+            const sh = new THREE.Shape(); sh.moveTo(0, base)
+            for (let k = 1; k <= f.treads; k++) { const h = (f.firstRiser + k - 1) * riserH - 0.03; sh.lineTo((k - 1) * sp.tread, h); sh.lineTo(k * sp.tread, h) }
+            const lastH = (f.firstRiser + f.treads - 1) * riserH
+            sh.lineTo(T, lastH - waist - riserH)
+            if (base < 0.01) sh.lineTo(Math.min(T, sp.tread * 1.5), 0)
+            else sh.lineTo(0, base - waist)
+            sh.lineTo(0, base)
+            const geo = extrude(sh, f.width); geo.translate(0, 0, -f.width / 2)
+            g.add(placed(geo, finishMaterial('smooth', '#efece6'), frame(f.from, z, f.dir, -1), 'Stair flight'))
+          }
+          if (sp.floating && f.treads) {
+            // A slim steel stringer under the middle of floating treads.
+            const p0 = f.from, p1: Pt = [f.from[0] + f.dir[0] * f.treads * sp.tread, f.from[1] + f.dir[1] * f.treads * sp.tread]
+            beam(g, p0, z + (f.firstRiser - 1) * riserH - 0.1, p1, z + (f.firstRiser + f.treads - 1) * riserH - 0.1, 0.18, 0.1, finishMaterial('charcoal'))
+          }
+          // Railings on the open sides of each flight.
+          const v: Pt = [-f.dir[1], f.dir[0]], L = f.treads * sp.tread
+          for (const s of [-1, 1]) {
+            const e0: Pt = [f.from[0] + v[0] * s * (f.width / 2 - 0.04), f.from[1] + v[1] * s * (f.width / 2 - 0.04)], e1: Pt = [e0[0] + f.dir[0] * L, e0[1] + f.dir[1] * L]
+            const m = mid(e0, e1)
+            if (near([m[0] + v[0] * s * 0.12, m[1] + v[1] * s * 0.12], sp.bottom) || L < 0.3) continue
+            // The inside of a U is open; skip the side that touches the other flight.
+            if (sp.shape === 'u' && sp.flights.some(o => o !== f && segDist(m, o.from, [o.from[0] + o.dir[0] * o.treads * sp.tread, o.from[1] + o.dir[1] * o.treads * sp.tread]) < o.width / 2 + 0.15)) { /* the well side keeps its railing */ }
+            sloped(g, e0, z + f.firstRiser * riserH, e1, z + (f.firstRiser + f.treads - 1) * riserH, 0.9, sp.railing)
+          }
+        }
+        if (sp.landing) {
+          const lh = z + sp.landingRisers * riserH
+          prism(sp.landing, lh - 0.2, lh - 0.03, finishMaterial('smooth', '#efece6'), 'Landing'); prism(sp.landing, lh - 0.03, lh, treadMat, 'Landing finish')
+          for (let i = 0; i < sp.landing.length; i++) {
+            const p0 = sp.landing[i], p1 = sp.landing[(i + 1) % sp.landing.length], m = mid(p0, p1)
+            if (near(m, sp.bottom)) continue
+            if (sp.flights.some(f => { const q0 = treadQuad(f, 1, sp.tread), q1 = treadQuad(f, Math.max(1, f.treads), sp.tread); return [...q0, ...q1].some(c => segDist(c, p0, p1) < 0.05) && segDist(m, f.from, [f.from[0] + f.dir[0] * f.treads * sp.tread, f.from[1] + f.dir[1] * f.treads * sp.tread]) < f.width })) continue
+            sloped(g, p0, lh, p1, lh, 0.95, sp.railing)
+          }
+        }
+        // Railing around the opening on the floor above, except where the stair arrives.
+        if (sp.top && levelIds.has(sp.top)) {
+          const topZ = levelOf(b, sp.top).elevation, last = sp.flights[sp.flights.length - 1]
+          const arrive: Pt = [last.from[0] + last.dir[0] * last.treads * sp.tread, last.from[1] + last.dir[1] * last.treads * sp.tread]
+          const fp = sp.footprint
+          for (let i = 0; i < fp.length; i++) {
+            const p0 = fp[i], p1 = fp[(i + 1) % fp.length]
+            if (segDist(arrive, p0, p1) < 0.12 || near(mid(p0, p1), sp.top) || len(p0, p1) < 0.2) continue
+            sloped(g, p0, topZ, p1, topZ, 1.0, sp.railing)
+          }
+        }
+        break
+      }
       case 'steps': {
         const dir = dirOf(d.a!, d.b!), W = len(d.a!, d.b!), out = sideOr(d, (-towardCentre(d.a!, d.b!)) as 1 | -1)
         const total = d.rise ?? Math.max(0.15, e + (d.z ?? 0) - 0 || 0.45), n = d.count ?? Math.max(1, Math.round(total / 0.15)), tread = d.depth ?? 0.3
@@ -252,6 +318,33 @@ export function buildDetails(b: Building, root: THREE.Group, levelIds: Set<strin
       const mat = style === 'wood' ? finishMaterial('wood') : dark
       for (let u = -L / 2; u <= L / 2; u += 0.11) g.add(lbox(m, u - 0.01, u + 0.01, 0.12, H - 0.06, -0.01, 0.01, mat, 'Baluster'))
     }
+  }
+
+  /** A railing whose base runs from (p0, z0) to (p1, z1): stair flights, landings and floor openings. */
+  function sloped(g: THREE.Group, p0: Pt, z0: number, p1: Pt, z1: number, H: number, style: string) {
+    const L = len(p0, p1); if (L < 0.05) return
+    const m = frame(p0, 0, dirOf(p0, p1), -1), dark = finishMaterial('charcoal')
+    const at = (s: number) => z0 + (z1 - z0) * s / L
+    if (style === 'glass' || style === 'solid') {
+      const sh = new THREE.Shape(); sh.moveTo(0.02, at(0.02) + 0.05); sh.lineTo(L - 0.02, at(L - 0.02) + 0.05); sh.lineTo(L - 0.02, at(L - 0.02) + H - 0.06); sh.lineTo(0.02, at(0.02) + H - 0.06); sh.lineTo(0.02, at(0.02) + 0.05)
+      const geo = extrude(sh, style === 'glass' ? 0.012 : 0.1); geo.translate(0, 0, style === 'glass' ? -0.006 : -0.05)
+      g.add(placed(geo, style === 'glass' ? finishMaterial('glass', '#b9d0d6') : finishMaterial('smooth', '#f4f1ea'), m, style === 'glass' ? 'Stair glass' : 'Stair balustrade'))
+    } else {
+      const step = style === 'balusters' ? 0.14 : 0.11
+      for (let s = 0.05; s < L; s += step) {
+        const h0 = at(s), geo = style === 'balusters' ? new THREE.CylinderGeometry(0.025, 0.035, H - 0.05, 8) : new THREE.BoxGeometry(0.018, H - 0.05, 0.018)
+        geo.translate(s, h0 + (H - 0.05) / 2, 0); g.add(placed(geo, style === 'wood' ? finishMaterial('wood') : style === 'balusters' ? finishMaterial('smooth', '#f4f1ea') : dark, m, 'Baluster'))
+      }
+    }
+    beam(g, p0, z0 + H, p1, z1 + H, 0.06, 0.05, style === 'wood' ? finishMaterial('wood') : style === 'glass' ? finishMaterial('metal') : dark)
+  }
+  /** A straight member between two 3D points (handrails, stringers). */
+  function beam(g: THREE.Group, p0: Pt, z0: number, p1: Pt, z1: number, h: number, w: number, mat: THREE.Material) {
+    const A = V3(p0, z0), B2 = V3(p1, z1), L = A.distanceTo(B2); if (L < 0.01) return
+    const geo = new THREE.BoxGeometry(L, h, w), mesh = new THREE.Mesh(geo, mat)
+    mesh.position.copy(A).add(B2).multiplyScalar(0.5)
+    mesh.quaternion.setFromUnitVectors(new THREE.Vector3(1, 0, 0), B2.clone().sub(A).normalize())
+    mesh.castShadow = true; mesh.name = 'Handrail'; g.add(mesh)
   }
 
   function tree(g: THREE.Group, d: Detail, z: number) {

@@ -1,6 +1,7 @@
 // Turns the building model into drawing primitives for one level (model space, metres).
 // The same primitives are rendered to SVG (screen, PDF) and DXF (AutoCAD).
 import type { Building, Opening, Pt, Wall } from './model'
+import { stairPlan, treadQuad } from './stairs'
 import { area, bounds, fmt, isJoined, labelPoint, netPolygon, pointInPolygon, polygonArea, segDist, wallCorners, wallDir, wallLength, wallNormal } from './model'
 
 export type Layer = 'WALLS-EXT' | 'WALLS-INT' | 'DOORS' | 'WINDOWS' | 'ROOMS' | 'FURNITURE' | 'TEXT' | 'DIMS' | 'DETAILS' | 'SITE'
@@ -44,7 +45,7 @@ export function planPrims(b: Building, levelId: string, opts: { furniture?: bool
   rooms.forEach((r, i) => prims.push({ k: 'poly', pts: netPolygon(b, r), layer: 'ROOMS', fill: opts.tints === false ? 'none' : ROOM_TINTS[i % ROOM_TINTS.length], ref: r.id }))
 
   // Site and architectural details: what is cut or seen from above on this level.
-  prims.push(...detailPrims(b, levelId))
+  prims.push(...detailPrims(b, levelId, ts))
 
   // Furniture symbols.
   if (opts.furniture !== false) for (const f of b.furniture.filter(f => f.level === levelId)) prims.push(...furnitureSymbol(f.type, f.x, f.y, f.w, f.d, f.rotation || 0))
@@ -233,7 +234,7 @@ export function furnitureSymbol(type: string, x: number, y: number, w: number, d
 
 const SITE_TYPES = ['paving', 'lawn', 'pool', 'tree', 'palm', 'shrub', 'hedge', 'car', 'fence', 'gate']
 /** Plan symbols for details: columns and steps are drawn solid, overhead canopies dashed, the site lightly. */
-export function detailPrims(b: Building, levelId: string): Prim[] {
+export function detailPrims(b: Building, levelId: string, ts = 0.1): Prim[] {
   const out: Prim[] = []
   const lowest = [...b.levels].sort((x, y) => x.elevation - y.elevation)[0]?.id
   const circle = (c: Pt, r: number, n = 20): Pt[] => Array.from({ length: n }, (_, i) => [c[0] + Math.cos(i / n * Math.PI * 2) * r, c[1] + Math.sin(i / n * Math.PI * 2) * r] as Pt)
@@ -242,6 +243,7 @@ export function detailPrims(b: Building, levelId: string): Prim[] {
   // Site first so it sits under the building.
   const order = [...b.details].sort((x, y) => (SITE_TYPES.includes(y.type) ? 1 : 0) - (SITE_TYPES.includes(x.type) ? 1 : 0))
   for (const d of order) {
+    if (d.type === 'stair') { out.push(...stairPrims(b, d, levelId, ts)); continue }
     const site = SITE_TYPES.includes(d.type)
     if (site ? levelId !== lowest : d.level !== levelId) continue
     switch (d.type) {
@@ -270,5 +272,27 @@ export function detailPrims(b: Building, levelId: string): Prim[] {
       case 'cylinder': out.push({ k: 'poly', pts: circle(d.at!, d.radius ?? 0.3, 18), layer: 'DETAILS', fill: 'none', stroke: '#7a8089', w: 0.2 }); break
     }
   }
+  return out
+}
+
+/** Stair symbol: every tread, the landing and an arrow marked UP on the lower floor and DN on the upper one. */
+function stairPrims(b: Building, d: import('./model').Detail, levelId: string, ts: number): Prim[] {
+  const sp = stairPlan(b, d); if (!sp) return []
+  const lower = sp.bottom === levelId, upper = sp.top === levelId
+  if (!lower && !upper) return []
+  const out: Prim[] = []
+  out.push({ k: 'poly', pts: sp.footprint, layer: 'DETAILS', fill: upper ? '#f4f6fa' : '#fbfaf8', stroke: '#3a3f47', w: 0.3, ref: d.id })
+  for (const f of sp.flights) for (let k = 1; k <= f.treads; k++) { const q = treadQuad(f, k, sp.tread); out.push({ k: 'line', a: q[1], b: q[2], layer: 'DETAILS', w: 0.16 }) }
+  if (sp.landing) out.push({ k: 'poly', pts: sp.landing, layer: 'DETAILS', fill: 'none', stroke: '#3a3f47', w: 0.22 })
+  // Walking line along the flights, with the arrow at the top.
+  const pts: Pt[] = []
+  for (const f of sp.flights) { pts.push(f.from); pts.push([f.from[0] + f.dir[0] * f.treads * sp.tread, f.from[1] + f.dir[1] * f.treads * sp.tread]) }
+  if (sp.landing && pts.length >= 4) { const c = sp.landing.reduce((a, p) => [a[0] + p[0] / sp.landing!.length, a[1] + p[1] / sp.landing!.length] as Pt, [0, 0] as Pt); pts.splice(2, 0, c) }
+  for (let i = 0; i < pts.length - 1; i++) out.push({ k: 'line', a: pts[i], b: pts[i + 1], layer: 'DETAILS', w: 0.2 })
+  const e = pts[pts.length - 1], pr = pts[pts.length - 2], l = Math.hypot(e[0] - pr[0], e[1] - pr[1]) || 1, u: Pt = [(e[0] - pr[0]) / l, (e[1] - pr[1]) / l], n: Pt = [-u[1], u[0]]
+  out.push({ k: 'line', a: e, b: [e[0] - u[0] * 0.3 + n[0] * 0.15, e[1] - u[1] * 0.3 + n[1] * 0.15], layer: 'DETAILS', w: 0.2 }, { k: 'line', a: e, b: [e[0] - u[0] * 0.3 - n[0] * 0.15, e[1] - u[1] * 0.3 - n[1] * 0.15], layer: 'DETAILS', w: 0.2 })
+  const s0 = pts[0]
+  out.push({ k: 'text', p: [s0[0] - sp.flights[0].dir[0] * 0.3, s0[1] - sp.flights[0].dir[1] * 0.3], text: lower ? 'UP' : 'DN', size: 2.2 * ts, layer: 'TEXT', weight: 700, anchor: 'middle' })
+  if (lower) out.push({ k: 'text', p: [s0[0] - sp.flights[0].dir[0] * 0.6, s0[1] - sp.flights[0].dir[1] * 0.6], text: `${sp.risers} R × ${Math.round(sp.riser * 1000)} · T ${Math.round(sp.tread * 1000)}`, size: 1.6 * ts, layer: 'TEXT', anchor: 'middle', color: '#596069' })
   return out
 }

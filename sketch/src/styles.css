@@ -359,3 +359,15 @@ button:disabled { opacity: .45; cursor: not-allowed; }
 .modes.lightmodes { left: auto; right: 14px; }
 @media (max-width: 900px) { .modes.lightmodes { right: 10px; top: 10px; } .modes.lightmodes button { padding: 8px 10px; font-size: 12px; } }
 .pdfchip { display: inline-grid; place-items: center; width: 56px; height: 56px; border-radius: 10px; background: #fff; border: 1px solid var(--stone); font: 800 12px var(--display); color: var(--accent-text); }
+/* 3D views and image downloads */
+.viewbar { position: absolute; left: 14px; bottom: 14px; display: flex; gap: 8px; z-index: 6; }
+.three .hint { left: 50%; }
+.vb { position: relative; }
+.vb > button { padding: 9px 14px; border-radius: 12px; background: rgba(255,255,255,.82); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border: 1px solid rgba(255,255,255,.9); box-shadow: 0 8px 22px -12px rgba(11,23,48,.4); font-size: 13px; font-weight: 600; color: var(--ink); max-width: 240px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vb > button.on { background: var(--ink); color: #fff; }
+.vmenu { position: absolute; left: 0; bottom: calc(100% + 8px); min-width: 240px; max-height: 60vh; overflow-y: auto; padding: 8px; border-radius: 16px; background: rgba(255,255,255,.96); box-shadow: 0 22px 50px -18px rgba(11,23,48,.45); display: flex; flex-direction: column; gap: 2px; }
+.vmenu p { margin: 8px 10px 4px; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--mute); }
+.vmenu button { text-align: left; padding: 9px 10px; border-radius: 9px; font-size: 13.5px; color: var(--ink); }
+.vmenu button:hover, .vmenu button.on { background: rgba(35,71,198,.08); color: var(--cobalt); }
+@media (max-width: 900px) { .viewbar { left: 10px; bottom: 10px; } .vb > button { padding: 8px 11px; font-size: 12px; max-width: 170px; } .three .hint { display: none; } }
+.chips .chk { border-color: rgba(35,71,198,.35); color: var(--cobalt); font-weight: 600; }

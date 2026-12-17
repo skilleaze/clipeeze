@@ -1,7 +1,9 @@
 import { fileToPdf } from './upload'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { AiImage } from './api'
-import { ApiError, download, draft, fileName, fileToImage, videoFrames } from './api'
+import { ApiError, download, draft, fileName, fileToImage, shrinkImage, svgToPng, videoFrames } from './api'
+import { captureViews, frontOf } from './renders'
+import type { View as RView } from './renders'
 import type { Building } from './model'
 import { area, fmt, netPolygon, normalize, polygonArea, round, setWallLength, wallLength } from './model'
 import type { Message, Project } from './store'
@@ -103,11 +105,46 @@ export default function Editor({ initial, start, onSaved, onNeed, onCharged }: {
       say({ role: 'ai', text: out.summary || 'Done.', assumptions: out.assumptions })
       if (firstTime) setTab('plan')
       onCharged()
+      // Keep the originals, then check the model against them and fix any differences.
+      const originals = images.filter(i => i.role === 'sketch' || (firstTime && i.role === 'reference')).map(i => i.data).filter(d => d.length < 4_000_000)
+      if (firstTime && originals.length) {
+        const sources = await Promise.all(originals.slice(0, 3).map(d => shrinkImage(d, 1400)))
+        setP(x => ({ ...x, sources }))
+        await check(next, sources, ctrl.signal)
+      }
     } catch (e) {
       const err = e as ApiError
       if (err.code === 'signin' || err.code === 'credit' || err.code === 'plan' || err.code === 'topping_up') onNeed(err.code)
       if (err.message !== 'Cancelled.') say({ role: 'error', text: err.message })
     } finally { setBusy(null); abort.current = null }
+  }
+
+  /** Compares the model's own plan and 3D with the user's original upload and fixes every difference. */
+  async function check(model: Building, sources: string[], signal?: AbortSignal) {
+    say({ role: 'ai', text: 'Checking the model against your original…' })
+    setBusy(0)
+    try {
+      const levels = [...model.levels].sort((x, y) => x.elevation - y.elevation).slice(0, 3)
+      const plans = await Promise.all(levels.map(l => svgToPng(sheetSvg(model, l.id, { furniture: true }).svg)))
+      const bb = model.walls.reduce((a, w) => ({ x0: Math.min(a.x0, w.a[0], w.b[0]), x1: Math.max(a.x1, w.a[0], w.b[0]), y0: Math.min(a.y0, w.a[1], w.b[1]), y1: Math.max(a.y1, w.a[1], w.b[1]) }), { x0: Infinity, x1: -Infinity, y0: Infinity, y1: -Infinity })
+      const f = frontOf(model), cx = (bb.x0 + bb.x1) / 2, cy = (bb.y0 + bb.y1) / 2, span = Math.max(bb.x1 - bb.x0, bb.y1 - bb.y0), H = Math.max(...model.levels.map(l => l.elevation + l.height))
+      const d = span * 1.25 + 6
+      const views: RView[] = [
+        { id: 'front', label: 'Front', kind: 'exterior', pos: [cx + f[0] * d, cy + f[1] * d, Math.max(1.7, H * 0.45)], target: [cx, cy, H * 0.45], fov: 45 },
+        { id: 'corner', label: 'Corner', kind: 'exterior', pos: [cx + f[0] * d * 0.75 + f[1] * d * 0.6, cy + f[1] * d * 0.75 - f[0] * d * 0.6, H + span * 0.4], target: [cx, cy, H * 0.35], fov: 45 },
+      ]
+      const shots = captureViews(model, views, 1280, 720, 'day', false)
+      const result = [...plans, shots.front, shots.corner].filter(Boolean).map(data => ({ role: 'result' as const, data }))
+      const out = await draft({ prompt: 'CHECK', check: true, quality: 'best', building: model, images: [...sources.map(data => ({ role: 'sketch' as const, data })), ...result] }, s => setBusy(s), signal)
+      const fixed = normalize(out.building)
+      fixed.name = model.name
+      if (JSON.stringify(fixed) !== JSON.stringify(normalize(model)) && fixed.walls.length) { commit(fixed); say({ role: 'ai', text: out.summary || 'Corrected the model to match your original.', assumptions: out.assumptions }) }
+      else say({ role: 'ai', text: out.summary || 'Checked: the model matches your original.' })
+      onCharged()
+    } catch (e) {
+      const err = e as ApiError
+      if (err.message !== 'Cancelled.') say({ role: 'error', text: `The check didn't finish: ${err.message}` })
+    } finally { setBusy(null) }
   }
 
   const send = () => {
@@ -160,9 +197,11 @@ export default function Editor({ initial, start, onSaved, onNeed, onCharged }: {
   }
 
   const renderThisView = () => {
-    const pose = view3d.current?.pose(); if (!pose) return
+    const h = view3d.current, pose = h?.pose(); if (!h || !pose) return
     const n = (p.customViews?.length ?? 0) + 1
-    const v = { id: `custom-${newId()}`, label: `My view ${n}`, kind: 'custom' as const, ...pose }
+    // Elevations and the bird's-eye view are orthographic: keep the exact image to render from.
+    const ortho = h.isOrtho()
+    const v = { id: `custom-${newId()}`, label: ortho ? `${h.viewLabel()} ${n}` : `My view ${n}`, kind: 'custom' as const, ...pose, ...(ortho ? { ortho: true, image: h.snapshot(1536, 864) ?? undefined } : {}) }
     setP(x => ({ ...x, customViews: [v, ...(x.customViews ?? [])], updatedAt: Date.now() }))
     setTab('render')
   }
@@ -207,7 +246,7 @@ export default function Editor({ initial, start, onSaved, onNeed, onCharged }: {
             </div>
           )}
         </div>
-        {b && busy === null && <div className="chips">{SUGGESTIONS.slice(0, 4).map(s => <button key={s} onClick={() => { setText(s); setSheet(false) }}>{s}</button>)}</div>}
+        {b && busy === null && <div className="chips">{p.sources?.length ? <button className="chk" onClick={() => { setSheet(false); check(b, p.sources!) }}>✓ Check against my original</button> : null}{SUGGESTIONS.slice(0, 4).map(s => <button key={s} onClick={() => { setText(s); setSheet(false) }}>{s}</button>)}</div>}
         </div>
         <div className="composer">
           {atts.length > 0 && <div className="atts">{atts.map(a => (
@@ -277,13 +316,13 @@ export default function Editor({ initial, start, onSaved, onNeed, onCharged }: {
               {busy !== null ? <><div className="spinner" /><p>Drawing your plan…</p></> : <><b>Your plan will appear here</b><p>Upload a sketch or describe the building on the left.</p></>}
             </div>
           ) : tab === 'render'
-            ? <RenderPanel building={b} renders={p.renders ?? []} customViews={p.customViews ?? []} name={p.name} projectId={p.id}
+            ? <RenderPanel building={b} renders={p.renders ?? []} customViews={p.customViews ?? []} name={p.name} projectId={p.id} sources={p.sources}
                 onAdd={r => setP(x => ({ ...x, renders: [...(x.renders ?? []), r], thumb: r.kind === 'image' ? x.thumb : x.thumb, updatedAt: Date.now() }))}
                 onRemoveView={id => setP(x => ({ ...x, customViews: (x.customViews ?? []).filter(v => v.id !== id), updatedAt: Date.now() }))}
                 onNeed={onNeed} onCharged={onCharged} />
           : tab === 'plan'
             ? <PlanView building={b} level={level} selected={sel} onSelect={setSel} furniture={furniture} />
-            : <View3D ref={view3d} building={b} roof={roof} furniture={furniture} maxLevel={cutIdx < 0 ? undefined : cutIdx} onReady={thumb => setP(x => x.thumb === thumb ? x : { ...x, thumb })} />}
+            : <View3D ref={view3d} building={b} roof={roof} furniture={furniture} name={p.name} maxLevel={cutIdx < 0 ? undefined : cutIdx} onReady={thumb => setP(x => x.thumb === thumb ? x : { ...x, thumb })} />}
 
           {b && tab === 'plan' && (wall || room) && (
             <div className="props">

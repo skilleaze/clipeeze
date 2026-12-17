@@ -1,11 +1,15 @@
 // Builds a three.js scene graph from the building model.
 // Plan (x, y) and height h map to three.js (x, h, -y).
 import * as THREE from 'three'
-import type { Building, Furniture, Opening, Pt, Wall } from './model'
+import type { Building, Opening, Pt, Wall } from './model'
+import { pointInPolygon } from './model'
 import { buildingBounds, isJoined, levelOf, netPolygon, wallDir, wallHeight, wallLength } from './model'
 import { gaps, outsideSign } from './plan2d'
 import { finishMaterial, worldUVs } from './finishes'
 import { buildDetails, openingShape } from './details3d'
+import { stairPlan, stairVoids } from './stairs'
+import { buildFurniture, downlights } from './furniture3d'
+import { DEFAULT_MATERIALS } from './model'
 
 export interface BuildOpts { roof?: boolean; furniture?: boolean; maxLevel?: number; ceilings?: boolean }
 
@@ -45,10 +49,15 @@ export function buildScene(b: Building, opts: BuildOpts = {}) {
   const levelIds = new Set(levels.map(l => l.id))
 
   for (const w of b.walls.filter(w => levelIds.has(w.level))) root.add(buildWall(b, w, solids))
+  // Openings for staircases: cut from the floor they arrive on and from the ceiling below.
+  const holesIn = (poly: Pt[], voids: Pt[][]) => voids.filter(v => v.every(p => pointInPolygon(p, poly))).map(v => new THREE.Path(v.map(p => new THREE.Vector2(p[0], p[1]))))
+  const voidsBelow = (levelId: string) => b.details.filter(d => d.type === 'stair' && d.level === levelId).map(d => stairPlan(b, d)).filter(sp => sp?.top).map(sp => sp!.footprint)
   for (const r of b.rooms.filter(r => levelIds.has(r.level))) {
     const lv = levelOf(b, r.level)
     const shape = new THREE.Shape(r.polygon.map(p => new THREE.Vector2(p[0], p[1])))
-    const floor = new THREE.Mesh(new THREE.ShapeGeometry(shape), finishMaterial(b.finishes.floor ?? 'wood', r.floor || M.floor))
+    shape.holes.push(...holesIn(r.polygon, stairVoids(b, r.level)))
+    const ff = r.finish ?? b.finishes.floor ?? 'wood'
+    const floor = new THREE.Mesh(new THREE.ShapeGeometry(shape), finishMaterial(ff, r.floor || (M.floor !== DEFAULT_MATERIALS.floor || ff === 'wood' ? M.floor : undefined)))
     floor.geometry.rotateX(-Math.PI / 2)
     floor.position.y = lv.elevation + 0.005
     floor.receiveShadow = true; floor.name = `Floor ${r.name}`
@@ -56,6 +65,7 @@ export function buildScene(b: Building, opts: BuildOpts = {}) {
     if (opts.ceilings) {
       const net = netPolygon(b, r)
       const cs = new THREE.Shape(net.map(p => new THREE.Vector2(p[0], p[1])))
+      cs.holes.push(...holesIn(net, voidsBelow(r.level)))
       const ceil = new THREE.Mesh(new THREE.ShapeGeometry(cs), CEILING)
       ceil.geometry.rotateX(-Math.PI / 2)
       ceil.position.y = lv.elevation + lv.height - 0.01
@@ -67,11 +77,20 @@ export function buildScene(b: Building, opts: BuildOpts = {}) {
   for (const [i, lv] of levels.entries()) {
     const bb = buildingBounds(b, lv.id)
     if (!isFinite(bb.minX)) continue
-    const slab = planBox([(bb.minX + bb.maxX) / 2, (bb.minY + bb.maxY) / 2], [1, 0], bb.maxX - bb.minX + (i ? 0.1 : 0.4), bb.maxY - bb.minY + (i ? 0.1 : 0.4), i ? lv.elevation - 0.25 : Math.min(lv.elevation - 0.35, -0.02), lv.elevation, i ? finishMaterial('smooth', '#f4f1ea') : finishMaterial('granite', '#8b8781'), i ? `Slab ${lv.name}` : 'Plinth')
+    const voids = i ? stairVoids(b, lv.id) : []
+    let slab: THREE.Mesh
+    if (voids.length) {
+      const g = 0.05, rect: Pt[] = [[bb.minX - g, bb.minY - g], [bb.maxX + g, bb.minY - g], [bb.maxX + g, bb.maxY + g], [bb.minX - g, bb.maxY + g]]
+      const sh = new THREE.Shape(rect.map(p => new THREE.Vector2(p[0], p[1]))); sh.holes.push(...holesIn(rect, voids))
+      const geo = new THREE.ExtrudeGeometry(sh, { depth: 0.25, bevelEnabled: false }); geo.rotateX(-Math.PI / 2); geo.translate(0, lv.elevation - 0.25, 0)
+      slab = new THREE.Mesh(geo, finishMaterial('smooth', '#f4f1ea')); slab.name = `Slab ${lv.name}`
+    } else slab = planBox([(bb.minX + bb.maxX) / 2, (bb.minY + bb.maxY) / 2], [1, 0], bb.maxX - bb.minX + (i ? 0.1 : 0.4), bb.maxY - bb.minY + (i ? 0.1 : 0.4), i ? lv.elevation - 0.25 : Math.min(lv.elevation - 0.35, -0.02), lv.elevation, i ? finishMaterial('smooth', '#f4f1ea') : finishMaterial('granite', '#8b8781'), i ? `Slab ${lv.name}` : 'Plinth')
     slab.castShadow = false
     root.add(slab)
   }
-  if (opts.furniture !== false) for (const f of b.furniture.filter(f => levelIds.has(f.level))) root.add(buildFurniture(b, f))
+  root.userData.lights = []
+  if (opts.furniture !== false) for (const f of b.furniture.filter(f => levelIds.has(f.level))) root.add(buildFurniture(b, f, root.userData.lights))
+  if (opts.ceilings) downlights(b, levelIds, root)
   if (opts.roof !== false && b.roof.type !== 'none' && (opts.maxLevel == null || opts.maxLevel >= b.levels.length - 1)) {
     const roof = buildRoof(b); if (roof) root.add(roof)
   }
@@ -86,9 +105,9 @@ function buildWall(b: Building, w: Wall, solids: WallSolid[]) {
   const d = wallDir(w), len = wallLength(w), t = w.thickness, ht = t / 2
   const ext0 = isJoined(b, w, w.a) ? ht : 0, ext1 = isJoined(b, w, w.b) ? ht : 0
   const M = b.materials
-  const inner = finishMaterial('smooth', M.interiorWall)
+  const inner = finishMaterial(b.finishes.interiorWall ?? 'smooth', M.interiorWall)
   const outFinish = w.finish ?? b.finishes.exteriorWall ?? 'plaster'
-  let materials: THREE.Material | THREE.Material[] = w.exterior ? finishMaterial(outFinish, w.material || (w.finish ? undefined : M.exteriorWall)) : finishMaterial(w.finish ?? 'smooth', w.material || M.interiorWall)
+  let materials: THREE.Material | THREE.Material[] = w.exterior ? finishMaterial(outFinish, w.material || (w.finish ? undefined : M.exteriorWall)) : finishMaterial(w.finish ?? b.finishes.interiorWall ?? 'smooth', w.material || M.interiorWall)
   if (w.exterior) {
     const outer = materials as THREE.Material
     // Box faces: +x, -x, +y, -y, +z, -z. Local -z is the plan's left normal.
@@ -289,92 +308,3 @@ export function growPolygon(p: Pt[], d: number): Pt[] {
   })
 }
 
-// ---- furniture ----
-const WOOD = '#9b6b45', LIGHTWOOD = '#c8a27a', FABRIC = '#8d939c', LINEN = '#eeeae3', WHITE = '#f7f7f5', DARK = '#2f3237', STONE = '#d9d4cc', METAL = '#b8bcc2'
-function buildFurniture(b: Building, f: Furniture) {
-  const lv = levelOf(b, f.level), z = lv.elevation
-  const g = new THREE.Group(); g.name = `${f.type} ${f.id}`
-  const a = (f.rotation || 0) * Math.PI / 180, ca = Math.cos(a), sa = Math.sin(a)
-  const dirU: Pt = [ca, sa]
-  const P = (u: number, v: number): Pt => [f.x + u * ca - v * sa, f.y + u * sa + v * ca]
-  // Box from local (u0..u1, v0..v1, h0..h1).
-  const B = (u0: number, v0: number, u1: number, v1: number, h0: number, h1: number, color: string, o: { rough?: number; metal?: number; opacity?: number } = {}) =>
-    g.add(planBox(P((u0 + u1) / 2, (v0 + v1) / 2), dirU, u1 - u0, v1 - v0, z + h0, z + h1, mat(color, o), g.name))
-  const hw = f.w / 2, hd = f.d / 2, t = f.type
-  const legs = (h: number, inset = 0.05, s = 0.05, color = WOOD) => { for (const [u, v] of [[-hw + inset, -hd + inset], [hw - inset, -hd + inset], [hw - inset, hd - inset], [-hw + inset, hd - inset]]) B(u - s / 2, v - s / 2, u + s / 2, v + s / 2, 0, h, color) }
-  if (/bed/.test(t)) {
-    B(-hw, -hd, hw, hd, 0.1, 0.32, WOOD); B(-hw + 0.03, -hd + 0.03, hw - 0.03, hd - 0.08, 0.32, 0.55, LINEN)
-    B(-hw, hd - 0.08, hw, hd, 0.1, 1.1, WOOD)
-    const pw = f.w > 1.3 ? (f.w - 0.3) / 2 : f.w - 0.2
-    if (f.w > 1.3) { B(-hw + 0.1, hd - 0.6, -hw + 0.1 + pw, hd - 0.15, 0.55, 0.68, WHITE); B(hw - 0.1 - pw, hd - 0.6, hw - 0.1, hd - 0.15, 0.55, 0.68, WHITE) }
-    else B(-hw + 0.1, hd - 0.6, hw - 0.1, hd - 0.15, 0.55, 0.68, WHITE)
-    B(-hw + 0.02, -hd + 0.02, hw - 0.02, hd - 0.9, 0.55, 0.6, '#b9c4cf')
-  } else if (/sofa|couch/.test(t)) {
-    B(-hw, -hd, hw, hd, 0.08, 0.42, FABRIC); B(-hw, hd - 0.2, hw, hd, 0.42, 0.82, FABRIC)
-    B(-hw, -hd, -hw + 0.18, hd, 0.42, 0.62, FABRIC); B(hw - 0.18, -hd, hw, hd, 0.42, 0.62, FABRIC)
-  } else if (/armchair/.test(t)) {
-    B(-hw, -hd, hw, hd, 0.08, 0.42, FABRIC); B(-hw, hd - 0.15, hw, hd, 0.42, 0.85, FABRIC)
-  } else if (/chair/.test(t)) {
-    B(-hw, -hd, hw, hd, 0.42, 0.46, WOOD); B(-hw, hd - 0.04, hw, hd, 0.46, 0.9, WOOD); legs(0.42, 0.03, 0.035)
-  } else if (/dining/.test(t)) {
-    B(-hw, -hd, hw, hd, 0.71, 0.75, LIGHTWOOD); legs(0.71, 0.08, 0.06)
-    const n = Math.max(1, Math.round(f.w / 0.65))
-    for (let i = 0; i < n; i++) {
-      const u = -hw + f.w * (i + 0.5) / n
-      for (const side of [1, -1]) {
-        const v0 = side > 0 ? hd + 0.05 : -hd - 0.45, v1 = v0 + 0.4
-        B(u - 0.2, v0, u + 0.2, v1, 0.42, 0.46, WOOD)
-        const back = side > 0 ? [v1 - 0.04, v1] : [v0, v0 + 0.04]
-        B(u - 0.2, back[0], u + 0.2, back[1], 0.46, 0.88, WOOD)
-      }
-    }
-  } else if (/coffee/.test(t)) {
-    B(-hw, -hd, hw, hd, 0.32, 0.4, LIGHTWOOD); legs(0.32, 0.05, 0.04, DARK)
-  } else if (/desk|table/.test(t)) {
-    B(-hw, -hd, hw, hd, 0.72, 0.75, LIGHTWOOD); legs(0.72, 0.04, 0.04, DARK)
-  } else if (/wardrobe|closet/.test(t)) {
-    B(-hw, -hd, hw, hd, 0, f.h ?? 2.3, '#e8e2d8', { rough: 0.6 })
-    const n = Math.max(2, Math.round(f.w / 0.5))
-    for (let i = 1; i < n; i++) { const u = -hw + f.w * i / n; B(u - 0.005, -hd - 0.005, u + 0.005, -hd, 0.05, (f.h ?? 2.3) - 0.05, '#bdb5a8') }
-  } else if (/kitchen|counter|worktop|island/.test(t)) {
-    B(-hw, -hd, hw, hd, 0.1, 0.87, '#f2f0ec', { rough: 0.5 }); B(-hw, -hd, hw, hd, 0, 0.1, DARK)
-    B(-hw - 0.01, -hd - 0.02, hw + 0.01, hd, 0.87, 0.91, STONE, { rough: 0.3 })
-    if (!/island/.test(t) && f.w > 1.6) {
-      B(-hw, hd - 0.35, hw, hd, 1.45, 2.2, '#f2f0ec', { rough: 0.5 })
-      B(0.6, -0.15, 1.1, 0.15, 0.91, 0.915, DARK, { metal: 0.6, rough: 0.3 })
-      B(-0.8, -0.18, -0.3, 0.18, 0.88, 0.91, METAL, { metal: 0.8, rough: 0.2 })
-    }
-  } else if (/wc|toilet/.test(t)) {
-    B(-hw * 0.7, -hd, hw * 0.7, hd - 0.18, 0, 0.4, WHITE, { rough: 0.2 }); B(-hw, hd - 0.18, hw, hd, 0, 0.8, WHITE, { rough: 0.2 })
-  } else if (/tub/.test(t) || /^bath$/.test(t) || /bathtub/.test(t)) {
-    B(-hw, -hd, hw, hd, 0, 0.55, WHITE, { rough: 0.2 }); B(-hw + 0.08, -hd + 0.08, hw - 0.08, hd - 0.08, 0.55, 0.56, '#bfdbe6', { rough: 0.1 })
-  } else if (/shower/.test(t)) {
-    B(-hw, -hd, hw, hd, 0, 0.05, WHITE, { rough: 0.3 }); B(-hw, -hd, hw, -hd + 0.01, 0.05, 2.0, '#cfe3ea', { opacity: 0.3, rough: 0.05 })
-    B(-0.08, hd - 0.05, 0.08, hd, 1.9, 2.0, METAL, { metal: 0.8 })
-  } else if (/sink|basin|vanity/.test(t)) {
-    B(-hw, -hd, hw, hd, 0.25, 0.82, LIGHTWOOD); B(-hw, -hd, hw, hd, 0.82, 0.86, WHITE, { rough: 0.2 })
-    B(-hw + 0.01, hd - 0.02, hw - 0.01, hd, 1.1, 1.8, '#dfe9ee', { rough: 0.05, metal: 0.6 })
-  } else if (/tv/.test(t)) {
-    B(-hw, -hd, hw, hd, 0.05, 0.5, DARK); B(-Math.min(hw, 0.75), -0.03, Math.min(hw, 0.75), 0.0, 0.7, 1.55, '#111214', { rough: 0.2 })
-  } else if (/plant|tree/.test(t)) {
-    const big = /tree/.test(t)
-    B(-0.18, -0.18, 0.18, 0.18, 0, 0.4, '#a56f4d')
-    const s = new THREE.Mesh(new THREE.SphereGeometry(Math.min(hw, hd) * (big ? 1 : 0.9), 14, 10), mat('#5f8f4e'))
-    const c = P(0, 0); s.position.set(c[0], z + (big ? 2.6 : 0.9), -c[1]); s.castShadow = true; s.name = g.name; g.add(s)
-    if (big) B(-0.08, -0.08, 0.08, 0.08, 0.4, 2.2, '#6b4a33')
-  } else if (/car/.test(t)) {
-    if (/parking/.test(t)) B(-hw, -hd, hw, hd, 0, 0.02, '#bdbab4')
-    else { B(-hw + 0.05, -hd, hw - 0.05, hd, 0.25, 0.85, '#4b6a88', { rough: 0.3, metal: 0.5 }); B(-hw + 0.15, -hd + 0.9, hw - 0.15, hd - 1.2, 0.85, 1.4, '#22303d', { rough: 0.1, metal: 0.3 }) }
-  } else if (/stair/.test(t)) {
-    const n = Math.max(3, Math.round(f.d / 0.28)), rise = (f.h ?? lv.height) / n
-    for (let i = 0; i < n; i++) B(-hw, -hd + f.d * i / n, hw, -hd + f.d * (i + 1) / n, 0, rise * (i + 1), STONE)
-  } else if (/pool/.test(t)) {
-    B(-hw, -hd, hw, hd, -0.02, 0.02, '#4fb3d9', { rough: 0.05, metal: 0.1 })
-    B(-hw - 0.3, -hd - 0.3, hw + 0.3, -hd, 0, 0.05, STONE); B(-hw - 0.3, hd, hw + 0.3, hd + 0.3, 0, 0.05, STONE)
-  } else if (/rug|carpet/.test(t)) {
-    B(-hw, -hd, hw, hd, 0.005, 0.02, '#c7bba8')
-  } else {
-    B(-hw, -hd, hw, hd, 0, f.h ?? 0.8, LIGHTWOOD)
-  }
-  return g
-}

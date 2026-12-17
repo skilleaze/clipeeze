@@ -5,7 +5,7 @@ import { normalize } from './model'
 import type { Render, View } from './renders'
 
 export interface Message { id: string; role: 'user' | 'ai' | 'error'; text: string; images?: string[]; assumptions?: string[]; at: number }
-export interface Project { id: string; name: string; building: Building | null; versions: Building[]; messages: Message[]; thumb?: string; updatedAt: number; renders?: Render[]; customViews?: View[] }
+export interface Project { id: string; name: string; building: Building | null; versions: Building[]; messages: Message[]; thumb?: string; updatedAt: number; renders?: Render[]; customViews?: View[]; /** The user's original uploads (sketch, plan, elevation, photo), kept to check the model and guide renders. */ sources?: string[] }
 export interface ProjectMeta { id: string; name: string; thumb?: string; updatedAt: number; rooms: number; area?: number }
 
 const INDEX = 'sketcheaze.projects', KEY = (id: string) => `sketcheaze.p.${id}`
@@ -26,7 +26,7 @@ let hooks: { save?: (p: Project) => void; remove?: (id: string) => void } = {}
 export const setStoreHooks = (h: typeof hooks) => { hooks = h }
 
 export function slimProject(p: Project): Project {
-  return { ...p, renders: (p.renders || []).slice(-200), customViews: (p.customViews || []).slice(-12).map(v => ({ ...v, image: v.image && v.image.length < 250_000 ? v.image : undefined })), versions: p.versions.slice(-20), messages: p.messages.slice(-60).map(m => ({ ...m, images: m.images?.slice(0, 4).filter(i => i.length < 120_000) })) }
+  return { ...p, renders: (p.renders || []).slice(-200), customViews: (p.customViews || []).slice(-12).map(v => ({ ...v, image: v.image && v.image.length < 250_000 ? v.image : undefined })), sources: (p.sources || []).filter(x => x.length < 900_000).slice(0, 4), versions: p.versions.slice(-20), messages: p.messages.slice(-60).map(m => ({ ...m, images: m.images?.slice(0, 4).filter(i => i.length < 120_000) })) }
 }
 export function saveProject(p: Project, opts: { sync?: boolean } = {}) {
   const slim = slimProject(p)

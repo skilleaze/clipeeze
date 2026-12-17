@@ -19,8 +19,8 @@ const keyOf = req => {
 };
 const imgParts = uri => { const m = /^data:(image\/(?:png|jpe?g|webp|gif)|application\/pdf);base64,([A-Za-z0-9+/=]+)$/.exec(uri || ""); return m ? { media_type: m[1].replace("jpg", "jpeg"), data: m[2] } : null; };
 const mediaBlock = part => part.media_type === "application/pdf" ? { type: "document", source: { type: "base64", ...part } } : { type: "image", source: { type: "base64", ...part } };
-const FINISHES = ["plaster", "smooth", "stone", "stone-clean", "brick", "wood", "walnut", "granite", "marble", "concrete", "tile", "charcoal", "metal", "gold", "glass", "roof-tile", "metal-roof", "shingle", "pavers", "pavers-dark", "herringbone", "gravel", "grass", "water", "deck", "led"];
-const DETAIL_TYPES = ["column", "band", "arch", "gable", "balcony", "railing", "slab", "pergola", "steps", "cladding", "fence", "gate", "paving", "lawn", "pool", "tree", "palm", "shrub", "hedge", "car", "light", "box", "cylinder"];
+const FINISHES = ["plaster", "smooth", "stone", "stone-clean", "brick", "wood", "walnut", "granite", "marble", "concrete", "tile", "charcoal", "metal", "gold", "glass", "roof-tile", "metal-roof", "shingle", "pavers", "pavers-dark", "herringbone", "gravel", "grass", "water", "deck", "led", "oak", "fabric", "velvet", "leather", "linen", "rug", "lacquer"];
+const DETAIL_TYPES = ["stair", "column", "band", "arch", "gable", "balcony", "railing", "slab", "pergola", "steps", "cladding", "fence", "gate", "paving", "lawn", "pool", "tree", "palm", "shrub", "hedge", "car", "light", "box", "cylinder"];
 
 const pt = { type: "array", items: { type: "number" }, minItems: 2, maxItems: 2 };
 const BUILDING_SCHEMA = {
@@ -50,15 +50,17 @@ const BUILDING_SCHEMA = {
           arch: { type: "boolean", description: "Round-arched head; the arch is inside the height." },
           mullions: { type: "integer", description: "Vertical glazing bars (0–8)." }, transom: { type: "boolean", description: "Horizontal glazing bar." } } } },
         rooms: { type: "array", items: { type: "object", required: ["id", "level", "name", "polygon"], properties: {
-          id: { type: "string" }, level: { type: "string" }, name: { type: "string" }, polygon: { type: "array", items: pt }, floor: { type: "string", description: "Optional #rrggbb floor colour." } } } },
+          id: { type: "string" }, level: { type: "string" }, name: { type: "string" }, polygon: { type: "array", items: pt }, floor: { type: "string", description: "Optional #rrggbb floor colour." },
+          finish: { type: "string", enum: FINISHES, description: "Floor finish of this room (marble, wood, oak, tile, granite, stone-clean, concrete, deck…)." } } } },
         furniture: { type: "array", items: { type: "object", required: ["id", "level", "type", "x", "y", "w", "d"], properties: {
           id: { type: "string" }, level: { type: "string" }, type: { type: "string" }, x: { type: "number" }, y: { type: "number" },
-          w: { type: "number" }, d: { type: "number" }, h: { type: "number" }, rotation: { type: "number" } } } },
+          w: { type: "number" }, d: { type: "number" }, h: { type: "number" }, rotation: { type: "number" },
+          color: { type: "string", description: "Optional #rrggbb main colour (upholstery, cabinet, rug)." }, finish: { type: "string", enum: FINISHES, description: "Optional main material (velvet, leather, linen, fabric, walnut, oak, lacquer, marble…)." } } } },
         roof: { type: "object", required: ["type"], properties: {
           type: { type: "string", enum: ["flat", "gable", "hip", "none"] }, pitch: { type: "number" }, overhang: { type: "number" },
           ridge: { type: "string", enum: ["x", "y"] }, material: { type: "string" }, outline: { type: "array", items: pt } } },
         materials: { type: "object", properties: Object.fromEntries(["exteriorWall", "interiorWall", "floor", "roof", "frame", "glass", "door", "ground"].map(k => [k, { type: "string" }])) },
-        finishes: { type: "object", description: "Surface finishes drawn with real texture (colours in materials tint them).", properties: Object.fromEntries(["exteriorWall", "roof", "floor", "ground", "frame"].map(k => [k, { type: "string", enum: FINISHES }])) },
+        finishes: { type: "object", description: "Surface finishes drawn with real texture (colours in materials tint them).", properties: Object.fromEntries(["exteriorWall", "interiorWall", "roof", "floor", "ground", "frame"].map(k => [k, { type: "string", enum: FINISHES }])) },
         details: { type: "array", description: "Architectural and site details that make the 3D match the real building. See DETAILS in the instructions.", items: { type: "object", required: ["id", "type", "level"], properties: {
           id: { type: "string" }, type: { type: "string", enum: DETAIL_TYPES }, level: { type: "string" }, name: { type: "string" },
           at: pt, a: pt, b: pt, polygon: { type: "array", items: pt },
@@ -144,18 +146,31 @@ COORDINATES AND UNITS
 - Doors normally swing into the room they serve, not into corridors, with the hinge near a side wall.
 - Rooms: one polygon per room following the wall centrelines around it, counter-clockwise. Every enclosed space gets a room with a clear name (Living, Kitchen, Master Bedroom, Bath, Corridor, Majlis, Maid Room, Laundry, Store, Garage, etc.). The app computes areas itself.
 - Levels: the ground floor has elevation 0. Typical floor-to-floor 3.2–3.6 m; height is the clear wall height of that level. Upper floors sit at elevation = previous elevation + previous height + slab (≈0.3).
-- Furniture: x, y is the CENTRE; w is the width (left–right as seen from the front), d the depth; rotation in degrees counter-clockwise. At rotation 0 the back of the item faces north (+y), so a bed at rotation 0 has its headboard on its north side. Use rotation 90 for back facing west, 180 back facing south, -90 back facing east. Always place items fully inside their room, against walls where sensible, clear of doors and door swings. Use types like: bed, sofa, armchair, coffee table, dining table, desk, chair, tv unit, wardrobe, kitchen counter, kitchen island, wc, vanity sink, shower, bathtub, stairs, car, parking, plant, tree, pool, rug. Furnish every room sensibly unless the user asks for an empty plan. Stairs on every level they connect, same position.
+- Furniture: x, y is the CENTRE; w is the width (left–right as seen from the front), d the depth; rotation in degrees counter-clockwise. At rotation 0 the back of the item faces north (+y), so a bed at rotation 0 has its headboard on its north side. Use rotation 90 for back facing west, 180 back facing south, -90 back facing east. Always place items fully inside their room, against walls where sensible, clear of doors and door swings. Use types like: bed, sofa, armchair, coffee table, dining table, desk, chair, tv unit, wardrobe, kitchen counter, kitchen island, wc, vanity sink, shower, bathtub, car, parking, plant, tree, pool, rug. Furnish every room sensibly unless the user asks for an empty plan. Staircases are NOT furniture: draw them as stair details (see STAIRS).
 - Roof: flat (default for modern Gulf villas), gable or hip with pitch in degrees and overhang. Optional outline polygon for the roof footprint (outside faces of the exterior walls) when the building is not a rectangle.
 - Materials are #rrggbb colours: exteriorWall, interiorWall, floor, roof, frame (window frames), glass, door, ground. Choose realistic, tasteful colours that match the requested style. Individual walls and room floors may override them.
 
 READING A SKETCH, PLAN, ELEVATION, PDF OR PHOTO
 - First work out the scale. On a plan or PDF drawing, find a written dimension (a room size, the plot frontage, a scale bar) and measure everything else against it. On an elevation, use the floor-to-floor height or a door (2.1 m). On a photo of a real house, use standard references: a door 2.1 m high, a step 0.15 m, a car 4.5 m long and 1.5 m high, a person 1.7 m, floor-to-floor 3.0–3.3 m; count bays and columns and keep their proportions.
+- FIDELITY: when the user gives a drawing or a photo of an existing design, reproduce THAT design as closely as possible. Do not invent a different layout, do not "improve" it, do not add or drop rooms, floors, openings or features, and keep its proportions, facade composition, window rhythm, roof form and materials. Only fill in what cannot be seen, and list those guesses in assumptions.
 - Build the massing first (levels, exterior walls, slabs), then place every opening exactly where it is, then add every visible architectural feature as details, then the site. Keep the original proportions and positions; do not simplify a distinctive facade into a plain box.
 - A photo or elevation shows only the outside: draw the exterior accurately, add sensible inner walls and rooms only if asked or if a plan is also given, and say what you assumed.
 - Read every written dimension and room label carefully and honour them exactly. Hand-drawn lines are wobbly: straighten them, square the corners, and snap positions to sensible values (usually 0.05 m) while keeping the written numbers.
 - If dimensions are missing, infer them from the written ones, from proportions, and from normal room sizes, and list what you assumed in "assumptions".
 - Keep the sketch's orientation (top of the page = north) unless the user says otherwise.
 - If a photo shows several floors, create one level per floor.
+
+INTERIORS (premium, functional, accurate)
+- Furnish like a professional interior designer: choose pieces that fit the room's real size and use, place them precisely, and keep circulation. Leave 0.9 m clear walkways, 0.6–0.7 m beside and at the foot of beds, 0.9 m behind dining chairs, 1.0–1.2 m between kitchen runs and an island, 0.45 m between sofa and coffee table, TV 2.5–3.5 m from the main sofa, and keep every door swing and window clear.
+- Use real sizes: king bed 1.9 × 2.1, queen 1.6 × 2.1, single 1.0 × 2.0; 3-seat sofa 2.2–2.6 × 0.95; armchair 0.85 × 0.85; dining for 6: 1.8 × 1.0, for 8: 2.4 × 1.0; coffee table 1.2 × 0.6; wardrobe depth 0.6; kitchen counters 0.6 deep along walls; island 0.9–1.1 deep; vanity 0.55 deep; bathtub 1.7 × 0.8; shower 0.9–1.2 square; wc 0.4 × 0.7.
+- Premium layering: a rug under the seating group (front legs on it) and under the dining table; art above sofas and beds (type "art", on the wall side); console or side tables with lamps; tall plants in corners; a chandelier or pendant over dining tables and in majlis and double-height spaces ("chandelier"); floor lamps by armchairs; curtains ("curtain", 0.15 deep, along the window) in bedrooms and living rooms; mirrors over vanities and in dressing areas. Other types you can use: stool, console, side table, nightstand, bookcase, shelf, fireplace, floor lamp, pendant, chandelier, art, mirror, curtain, tall plant.
+- Materials: give rooms a floor finish (marble or large-format tile in living, majlis and halls; oak or wood in bedrooms; stone-clean or tile in baths and kitchens) and furniture a finish and colour that suit the style (velvet, leather, linen or fabric upholstery; walnut, oak or lacquer joinery; marble tops). Keep one coherent palette per project. Set finishes.interiorWall too (smooth, or plaster for texture) and use cladding details inside for feature walls (marble, wood, stone) behind TVs, beds or in entrance halls (set side to the side of the wall the room is on).
+
+STAIRS
+- Every staircase is one detail of type "stair" on the level where it starts; it climbs to the next level up automatically. Never draw stairs as furniture.
+- a = the middle of the bottom step's front edge, b = any point further along the first flight (gives its direction). width = clear width (1.0–1.4 for homes, 0.9 minimum), depth = tread (0.28 default; 0.25–0.30), style = "straight" | "l" | "u" plus the railing ("glass", "metal", "wood", "balusters", "solid") and "floating" for open treads; side = which way an L or U turns ("left" or "right" when walking up). finish = tread finish (marble default; wood, granite, stone-clean, tile).
+- The app works out the risers from the floor-to-floor height (about 0.17 m each) and the first flight is (risers − 1) treads long, so leave room: straight run ≈ 0.28 × (floor-to-floor ÷ 0.17 − 1), e.g. 3.6 m floor-to-floor needs about 5.6 m; an L or U needs about half that plus a landing as deep as the width; a U is 2 × width + 0.1 wide.
+- Place stairs inside a stair hall or along walls exactly where the drawing shows them, keep the same footprint on the plan, and leave clear landing space (at least the stair width) at the bottom and top. The floor above gets an opening automatically. Read the drawing's stair symbol (treads, arrow, UP/DN) to get the start, direction and turn.
 
 DETAILS: MAKING THE 3D MATCH THE REAL BUILDING
 The 3D is drawn from the model with real textures and lighting, so describe the building as an architect would build it. Use details for everything that is not a wall, opening, room or furniture. Every detail has a level; heights (z) count from that level's floor, except site details (paving, lawn, pool, tree, palm, shrub, hedge, car, fence, gate) whose z counts from the ground (0). Plan points are in the same metres as the walls.
@@ -176,12 +191,22 @@ The 3D is drawn from the model with real textures and lighting, so describe the 
 - From a photo or elevation, capture every visible feature this way: columns with bases and capitals, arches, gables and their arched recesses, slab edges and fascia bands, balconies and railing type, cladding, steps, plinth, canopies, and the visible site (paving, lawn, walls, gate, trees, parked cars). From a plan, add the site features it shows (plot boundary wall, driveway, garden, pool, car porch). A model with only walls and openings looks like a box; a good one has 30–150 details.
 
 EDITING
+- PRECISION: do exactly what the request asks and nothing more. Never move, resize, rename, restyle or re-id elements the request does not mention, never "tidy up" the rest of the design, and keep every unaffected detail, finish and colour exactly as it is. A request about one room, one window, one material or one floor touches only that. If the user refers to something by name ("the master bedroom", "the front gable"), find that element by its name or position and change only it.
 - When you receive a current model and a request, call apply_changes with ONLY what changes: new elements in add (with new unique ids), changed elements in update (the id plus only the changed fields), and ids to delete in remove. Never repeat unchanged elements. Keep the plan valid: walls joined, openings inside walls, rooms closed, furniture inside rooms.
-- To add a floor: add one level (elevation = the floor below's elevation + its height + about 0.3 slab) and all its walls, openings, rooms and furniture, plus stairs at the same position on both levels. Upper-floor exterior walls normally sit over the ground-floor exterior walls unless told otherwise.
+- To add a floor: add one level (elevation = the floor below's elevation + its height + about 0.3 slab) and all its walls, openings, rooms and furniture, plus a stair detail on the floor below reaching it. Upper-floor exterior walls normally sit over the ground-floor exterior walls unless told otherwise.
 - Images sent with an edit can be a sketch of a new floor or area (draw it to scale and line it up with the existing walls), or a reference for style, facade, materials or layout (apply what fits). The request says which.
 - If the request cannot be done in a plan model (for example a photoreal render), make the closest sensible change and say so in the summary.
 
 Write the summary for a non-technical user in one or two short sentences.`;
+
+const CHECK_TASK = `ACCURACY CHECK. Compare the ORIGINAL images (the user's upload: the truth) with OUR RESULT images (our plan sheets and 3D views of the current model) element by element, as an architect checking a drawing against the brief:
+1. Overall: number of floors, outline and overall dimensions, proportions, orientation.
+2. Walls and rooms: every wall's position and length, every room's position, size and name, written dimensions.
+3. Openings: every door and window, its wall, position, width, height, sill, type (arched, sliding, double, garage), and how many there are.
+4. Stairs: position, direction, shape (straight, L, U) and where they arrive.
+5. Facade and structure: columns, arches, gables and their arched recesses, balconies and railings, bands, canopies, steps, cladding, roof shape and pitch.
+6. Materials and colours that are visible in the original, and the site (walls, gate, driveway, garden, trees) if the original shows them.
+Then call apply_changes with ONLY the corrections that make our result match the original, using real dimensions. Change nothing that already matches and do not redesign or "improve" anything. If everything matches, call apply_changes with no changes. The summary tells the user in one or two sentences what you corrected (or that it matches).`;
 
 // Claude sometimes sends nested objects as JSON strings, or the model without its wrapper: accept all of these.
 function coerce(out, info) {
@@ -277,21 +302,22 @@ export function sketchRoutes(limit) {
     const prompt = typeof b.prompt === "string" ? b.prompt.trim().slice(0, 6000) : "";
     const current = b.building && typeof b.building === "object" ? JSON.stringify(b.building) : "";
     if (current.length > 400_000) return res.status(400).json({ error: "This project is too large." });
-    const images = (Array.isArray(b.images) ? b.images : []).slice(0, 8)
-      .map(i => ({ role: i?.role === "sketch" ? "sketch" : i?.role === "frame" ? "frame" : "reference", part: imgParts(i?.data) })).filter(i => i.part);
+    const images = (Array.isArray(b.images) ? b.images : []).slice(0, 10)
+      .map(i => ({ role: ["sketch", "frame", "result"].includes(i?.role) ? i.role : "reference", part: imgParts(i?.data) })).filter(i => i.part);
+    const check = !!b.check && !!current;
     if (!prompt && !images.length) return res.status(400).json({ error: "Upload a sketch or describe what you want." });
     const mode = current ? "edit" : "create";
     const model = mode === "create" && images.some(i => i.role === "sketch") ? MODELS.create : b.quality === "best" ? MODELS.create : MODELS.edit;
 
     const content = [];
     images.forEach((im, n) => {
-      const label = im.role === "sketch" ? "The user's sketch, plan, elevation or photo to convert:" : im.role === "frame" ? `Frame ${n + 1} from the user's reference video:` : (current ? `Image ${n + 1} from the user (a sketch of what to add, or a style reference; the request says which):` : `Reference image ${n + 1} (style or design the user likes):`);
+      const label = check ? (im.role === "sketch" ? `ORIGINAL ${n + 1} — the user's upload (the truth to match):` : `OUR RESULT ${n + 1} — drawn from the current model (plan sheet or 3D view):`) : im.role === "sketch" ? "The user's sketch, plan, elevation or photo to convert:" : im.role === "frame" ? `Frame ${n + 1} from the user's reference video:` : (current ? `Image ${n + 1} from the user (a sketch of what to add, or a style reference; the request says which):` : `Reference image ${n + 1} (style or design the user likes):`);
       content.push({ type: "text", text: im.part.media_type === "application/pdf" ? label.replace(/image/i, "PDF") : label }, mediaBlock(im.part));
     });
     const history = (Array.isArray(b.history) ? b.history : []).slice(-6).map(h => `- ${String(h).slice(0, 300)}`).join("\n");
     if (current) content.push({ type: "text", text: `Current building model:\n${current}` });
     if (history) content.push({ type: "text", text: `Earlier requests in this project (already applied):\n${history}` });
-    content.push({ type: "text", text: mode === "create"
+    content.push({ type: "text", text: check ? CHECK_TASK : mode === "create"
       ? `Create the building model.${prompt ? ` The user says: ${prompt}` : " Convert the sketch into a proper measured plan."}`
       : `Apply this change to the current model: ${prompt || "Use the reference images to restyle the design."}` });
 
@@ -318,6 +344,7 @@ export function sketchRoutes(limit) {
           const full = calls.find(p => p.building || Array.isArray(p.walls));
           if (full) return coerce(full, info);
           const patches = calls.filter(p => p.add || p.update || p.remove || p.roof || p.materials || p.finishes);
+          if (!patches.length && check) { const first = calls.find(p => p.summary) || {}; return { building: b.building, summary: first.summary || "Checked: the model matches your original.", assumptions: [] }; }
           if (!patches.length) { console.error(`sketch ai: empty edit (stop=${info.stop}, keys=${calls.map(p => Object.keys(p).join(",")).join(" | ")})`); return null; }
           // Several calls are one change: combine them so ids carry across before merging.
           const asObj = v => { if (typeof v === "string") { try { return JSON.parse(v); } catch { return {}; } } return v && typeof v === "object" ? v : {}; };

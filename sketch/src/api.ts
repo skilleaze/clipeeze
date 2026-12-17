@@ -47,11 +47,11 @@ export const credits = (balanceMicro?: number) => Math.floor((balanceMicro ?? 0)
 export async function startMembership() { const { url } = await call<{ url: string }>('/api/billing/plan', { method: 'POST', body: JSON.stringify({ from: 'sketch' }) }); window.location.href = url }
 export async function buyCredits(amount: number) { const { url } = await call<{ url: string }>('/api/billing/checkout', { method: 'POST', body: JSON.stringify({ amount, from: 'sketch' }) }); window.location.href = url }
 
-export interface AiImage { role: 'sketch' | 'reference' | 'frame'; data: string }
+export interface AiImage { role: 'sketch' | 'reference' | 'frame' | 'result'; data: string }
 export interface AiResult { building: unknown; summary: string; assumptions: string[] }
 
 /** Sends a drafting request and waits for Claude to finish (polling the background job). */
-export async function draft(req: { prompt: string; images: AiImage[]; building?: unknown; history?: string[]; quality?: 'best' }, onTick?: (s: number) => void, signal?: AbortSignal): Promise<AiResult> {
+export async function draft(req: { prompt: string; images: AiImage[]; building?: unknown; history?: string[]; quality?: 'best'; check?: boolean }, onTick?: (s: number) => void, signal?: AbortSignal): Promise<AiResult> {
   const { id } = await call<{ id: string }>('/api/sketch/ai', { method: 'POST', body: JSON.stringify(req) })
   const started = Date.now()
   for (;;) {
@@ -108,3 +108,29 @@ export function download(blob: Blob, name: string) {
   document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000)
 }
 export const fileName = (s: string) => (s || 'project').replace(/[^\p{L}\p{N} ._-]+/gu, '').trim().replace(/\s+/g, ' ') || 'project'
+
+/** Shrinks an image data URL to fit maxPx (JPEG). PDFs and small images pass through. */
+export function shrinkImage(data: string, maxPx = 1280): Promise<string> {
+  if (!data.startsWith('data:image')) return Promise.resolve(data)
+  return new Promise(resolve => {
+    const img = new Image()
+    img.onload = () => {
+      const k = Math.min(1, maxPx / Math.max(img.width, img.height))
+      if (k === 1 && data.length < 600_000) return resolve(data)
+      const c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k)
+      const ctx = c.getContext('2d')!; ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height); ctx.drawImage(img, 0, 0, c.width, c.height)
+      resolve(c.toDataURL('image/jpeg', 0.85))
+    }
+    img.onerror = () => resolve(data)
+    img.src = data
+  })
+}
+/** Draws an SVG drawing sheet to a PNG data URL. */
+export function svgToPng(svg: string, w = 1600, h = 1131): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const img = new Image()
+    img.onload = () => { const c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d')!; g.fillStyle = '#fff'; g.fillRect(0, 0, w, h); g.drawImage(img, 0, 0, w, h); resolve(c.toDataURL('image/png')) }
+    img.onerror = () => reject(new Error('Could not draw the plan.'))
+    img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg)
+  })
+}

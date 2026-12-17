@@ -79,6 +79,13 @@ const SPECS: Record<Finish, Spec> = {
   water: { tint: '#3f9fc4', size: 4, rough: 0.05, metal: 0.2, opacity: 0.88, draw: (g, w, h, r) => { g.fillStyle = grey(85); g.fillRect(0, 0, w, h); for (let i = 0; i < 60; i++) { g.strokeStyle = grey(100, 0.35); g.lineWidth = 1 + r() * 2; g.beginPath(); const y = r() * h, x = r() * w; g.moveTo(x, y); g.quadraticCurveTo(x + 20, y - 6, x + 40 + r() * 30, y); g.stroke() } } },
   deck: { tint: '#9a6a45', size: 1.4, rough: 0.7, draw: planks(24, false, 62, 92) },
   led: { tint: '#fff0d0', size: 2, rough: 0.4, emissive: '#ffc47a' },
+  oak: { tint: '#c9a57c', size: 1.2, rough: 0.55, draw: planks(28, true, 70, 95) },
+  fabric: { tint: '#b9b2a7', size: 0.6, rough: 0.95, draw: (g, w, h, r) => { g.fillStyle = grey(88); g.fillRect(0, 0, w, h); for (let y = 0; y < h; y += 2) { g.fillStyle = grey(78 + r() * 18, 0.6); g.fillRect(0, y, w, 1) } for (let x = 0; x < w; x += 2) { g.fillStyle = grey(80 + r() * 16, 0.35); g.fillRect(x, 0, 1, h) } } },
+  velvet: { tint: '#3f4f6b', size: 0.8, rough: 0.75, draw: speckle(9000, 70, 100, 1.5) },
+  leather: { tint: '#7a4b31', size: 0.6, rough: 0.5, draw: speckle(12000, 60, 100, 1.2) },
+  linen: { tint: '#efebe4', size: 0.5, rough: 0.95, draw: (g, w, h, r) => { g.fillStyle = grey(92); g.fillRect(0, 0, w, h); for (let i = 0; i < 4000; i++) { g.fillStyle = grey(78 + r() * 22, 0.4); g.fillRect(r() * w, r() * h, 3 + r() * 6, 1) } } },
+  rug: { tint: '#cfc4b2', size: 1.0, rough: 1, draw: (g, w, h, r) => { g.fillStyle = grey(86); g.fillRect(0, 0, w, h); for (let i = 0; i < 30000; i++) { g.fillStyle = grey(70 + r() * 30, 0.35); g.fillRect(r() * w, r() * h, 1.5, 1.5) } g.strokeStyle = grey(64, 0.5); g.lineWidth = 6; g.strokeRect(14, 14, w - 28, h - 28) } },
+  lacquer: { tint: '#f1eee8', size: 2, rough: 0.25 },
 }
 
 const texCache = new Map<Finish, THREE.CanvasTexture>()

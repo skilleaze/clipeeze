@@ -4,11 +4,22 @@ import * as THREE from 'three'
 import type { Building, Pt } from './model'
 import { buildingBounds, levelOf, netPolygon, polygonArea, wallDir } from './model'
 import { buildScene } from './build3d'
+import { Studio } from './studio'
+import { SITE } from './details3d'
+import type { LightMode } from './studio'
 import { outsideSign } from './plan2d'
 import { ApiError, authHeaders } from './api'
 
-export interface View { id: string; label: string; kind: 'interior' | 'exterior' | 'custom'; room?: string; pos: [number, number, number]; target: [number, number, number]; fov: number; image?: string; interior?: boolean }
+export interface View { id: string; label: string; kind: 'interior' | 'exterior' | 'custom'; room?: string; pos: [number, number, number]; target: [number, number, number]; fov: number; image?: string; interior?: boolean; ortho?: boolean }
 export interface Render { id: string; viewId: string; label: string; kind: 'image' | 'video'; url: string; prompt: string; at: number; film?: boolean; expires?: number; seconds?: number }
+
+/** Direction the front of the house faces (plan), from its main entrance; south if unknown. */
+export function frontOf(b: Building): Pt {
+  const main = b.openings.find(o => o.type === 'double-door' && b.walls.find(w => w.id === o.wall)?.exterior) ?? b.openings.find(o => /door/.test(o.type) && b.walls.find(w => w.id === o.wall)?.exterior)
+  const mw = main && b.walls.find(w => w.id === main.wall)
+  if (!mw) return [0, -1]
+  const d = wallDir(mw), s = outsideSign(b, mw); return [-d[1] * s, d[0] * s]
+}
 
 /** Cameras for every room (from a corner, looking across) and four outside views. */
 export function autoViews(b: Building): View[] {
@@ -17,11 +28,7 @@ export function autoViews(b: Building): View[] {
   const cx = (bb.minX + bb.maxX) / 2, cy = (bb.minY + bb.maxY) / 2
   const size = Math.max(bb.maxX - bb.minX, bb.maxY - bb.minY)
   const topH = Math.max(...b.levels.map(l => l.elevation + l.height))
-  // The front faces the main entrance.
-  let front: Pt = [0, -1]
-  const main = b.openings.find(o => o.type === 'double-door') ?? b.openings.find(o => /door/.test(o.type) && b.walls.find(w => w.id === o.wall)?.exterior)
-  const mw = main && b.walls.find(w => w.id === main.wall)
-  if (mw) { const d = wallDir(mw), s = outsideSign(b, mw); front = [-d[1] * s, d[0] * s] }
+  const front = frontOf(b)
   const side: Pt = [front[1], -front[0]]
   const dist = size * 0.9 + 4
   const ext = (id: string, label: string, f: number, s: number, h: number, look = 0.35) => views.push({
@@ -33,6 +40,10 @@ export function autoViews(b: Building): View[] {
   ext('ext-front2', 'Front, other side', 1, -0.6, 1.7)
   ext('ext-rear', 'Rear view', -1, 0.6, 1.7)
   ext('ext-aerial', 'Aerial view', 0.8, 0.6, topH + size * 1.1, 0.2)
+  // True (orthographic) elevations of all four sides.
+  const elev = (id: string, label: string, dx: number, dy: number) => views.push({ id, label, kind: 'exterior', ortho: true, pos: [cx + dx * (size + 30), cy + dy * (size + 30), topH * 0.45], target: [cx, cy, topH * 0.45], fov: 30 })
+  elev('elev-front', 'Front elevation', front[0], front[1]); elev('elev-rear', 'Rear elevation', -front[0], -front[1])
+  elev('elev-left', 'Left elevation', side[0], side[1]); elev('elev-right', 'Right elevation', -side[0], -side[1])
   for (const r of b.rooms) {
     const net = netPolygon(b, r)
     const a = Math.abs(polygonArea(net))
@@ -52,36 +63,46 @@ export function autoViews(b: Building): View[] {
   return views
 }
 
-/** Draws each view with a hidden renderer and returns JPEG data URLs (1344 × 768). */
-export function captureViews(b: Building, views: View[], w = 1344, h = 768): Record<string, string> {
+/** Draws each view with the realistic studio (textures, sky light, shadows, ambient occlusion) and returns JPEG data URLs. */
+export function captureViews(b: Building, views: View[], w = 1536, h = 864, light: LightMode = 'day', quality = true): Record<string, string> {
   const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true })
-  renderer.setSize(w, h, false)
-  renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap
-  renderer.toneMapping = THREE.ACESFilmicToneMapping
+  renderer.setPixelRatio(1); renderer.setSize(w, h, false)
+  const studio = new Studio(renderer, { shadow: quality ? 4096 : 2048, quality })
   const out: Record<string, string> = {}
-  const make = (interior: boolean) => {
-    const scene = new THREE.Scene()
-    scene.background = new THREE.Color('#dfe8ef')
-    scene.add(new THREE.HemisphereLight('#f4f7fb', '#8b8b7a', 1.6), new THREE.AmbientLight('#fff8ee', interior ? 1.1 : 0.15))
-    const bb = buildingBounds(b), cx = (bb.minX + bb.maxX) / 2, cy = (bb.minY + bb.maxY) / 2, size = Math.max(8, bb.maxX - bb.minX, bb.maxY - bb.minY)
-    const sun = new THREE.DirectionalLight('#fff4e2', 2.6); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.02
-    const sc = sun.shadow.camera as THREE.OrthographicCamera; sc.left = sc.bottom = -size; sc.right = sc.top = size; sc.far = size * 6
-    sun.position.set(cx + size * 0.9, size * 1.6, -cy + size * 1.2); sun.target.position.set(cx, 0, -cy)
-    scene.add(sun, sun.target)
-    const ground = new THREE.Mesh(new THREE.CircleGeometry(400, 48), new THREE.MeshStandardMaterial({ color: b.materials.ground, roughness: 1 }))
-    ground.rotation.x = -Math.PI / 2; ground.position.y = -0.36; ground.receiveShadow = true; scene.add(ground)
-    scene.add(buildScene(b, { roof: !interior, ceilings: interior, furniture: true }).root)
-    return scene
+  const siteIds = new Set(b.details.filter(d => SITE.includes(d.type)).map(d => d.id))
+  for (const interior of [false, true]) {
+    const list = views.filter(v => (v.kind === 'interior' || !!v.interior) === interior)
+    if (!list.length) continue
+    const { root } = buildScene(b, { roof: !interior, ceilings: interior, furniture: true })
+    studio.place(root, b)
+    studio.setLight(light, interior)
+    for (const v of list) {
+      let cam: THREE.PerspectiveCamera | THREE.OrthographicCamera
+      if (v.ortho) {
+        // Frame the building (not the site) with a little margin.
+        const bb = buildingBounds(b), topH = Math.max(...b.levels.map(l => l.elevation + l.height)) + 2.5
+        const dx = v.target[0] - v.pos[0], dy = v.target[1] - v.pos[1], dl = Math.hypot(dx, dy) || 1
+        const right: Pt = [dy / dl, -dx / dl]
+        const xs = [bb.minX, bb.maxX], ys = [bb.minY, bb.maxY], c: Pt = [(bb.minX + bb.maxX) / 2, (bb.minY + bb.maxY) / 2]
+        let hw = 0; for (const x of xs) for (const y of ys) hw = Math.max(hw, Math.abs((x - c[0]) * right[0] + (y - c[1]) * right[1]))
+        hw = hw * 1.15 + 1; let hh = topH * 0.62
+        if (hw / hh > w / h) hh = hw / (w / h); else hw = hh * (w / h)
+        cam = new THREE.OrthographicCamera(-hw, hw, hh, -hh, 0.1, 2000)
+        cam.position.set(v.pos[0], topH * 0.42, -v.pos[1]); cam.lookAt(v.target[0], topH * 0.42, -v.target[1])
+      } else {
+        cam = new THREE.PerspectiveCamera(v.fov, w / h, 0.05, 2000)
+        cam.position.set(v.pos[0], v.pos[2], -v.pos[1])
+        cam.lookAt(v.target[0], v.target[2], -v.target[1])
+      }
+      // Elevations show the building alone: hide the compound wall, trees and cars in front.
+      const hide = v.ortho ? root.children.filter(ch => siteIds.has(ch.userData.detail)) : []
+      for (const o of hide) o.visible = false
+      out[v.id] = studio.still(cam, w, h)
+      for (const o of hide) o.visible = true
+    }
+    studio.scene.remove(root)
   }
-  const scenes = { interior: make(true), exterior: make(false) }
-  for (const v of views) {
-    const cam = new THREE.PerspectiveCamera(v.fov, w / h, 0.05, 2000)
-    cam.position.set(v.pos[0], v.pos[2], -v.pos[1])
-    cam.lookAt(v.target[0], v.target[2], -v.target[1])
-    renderer.render(v.kind === 'interior' || v.interior ? scenes.interior : scenes.exterior, cam)
-    out[v.id] = renderer.domElement.toDataURL('image/jpeg', 0.9)
-  }
-  renderer.dispose(); renderer.forceContextLoss()
+  studio.dispose(); renderer.dispose(); renderer.forceContextLoss()
   return out
 }
 
@@ -94,19 +115,29 @@ export const STYLES = [
   { id: 'night', label: 'Evening light', text: 'at dusk with warm interior lights on, blue hour sky' },
 ]
 export const RENDER_MODELS = [
-  { id: 'google-4-3', label: 'High quality', tier: '2K', note: 'Nano Banana 2 · keeps the layout best' },
-  { id: 'bytedance-seedream-5-0-flash', label: 'Fast', tier: '2K', note: 'Seedream 5.0 Flash · lower cost' },
+  { id: 'google-4-3', label: 'High quality · 2K', tier: '2K', note: 'Nano Banana 2 · keeps the layout best' },
+  { id: 'google-4-3', label: 'Ultra · 4K', tier: '4K', note: 'Nano Banana 2 at 3840 px · presentations and print' },
+  { id: 'bytedance-seedream-5-0-pro', label: 'Seedream Pro · 2K', tier: '2K', note: 'Seedream 5.0 Pro · rich materials and light' },
+  { id: 'bytedance-seedream-5-0-flash', label: 'Fast · 2K', tier: '2K', note: 'Seedream 5.0 Flash · lower cost' },
 ]
 export const VIDEO_MODEL = { id: 'bytedance-seedance-2-0-fast', tier: '720p', duration: 5 }
 
-export function renderPrompt(b: Building, v: View, style: string) {
+export function renderPrompt(b: Building, v: View, style: string, withOriginal = false) {
   const room = v.room ? b.rooms.find(r => r.id === v.room) : null
-  const subject = v.kind === 'interior' && room ? `the ${room.name.toLowerCase()} interior` : v.kind === 'custom' ? 'this view of the building' : 'the exterior of this house'
-  return `Turn this plain 3D model view into a photorealistic architectural photograph of ${subject}. ` +
-    `Keep EXACTLY the same camera angle, room shape, wall positions, door and window openings, ceiling height and furniture layout as the reference image; only replace the flat colours with real materials, textures, lighting and small decor. ` +
-    `Style: ${style || 'modern, tasteful, high-end finishes'}. ` +
-    (v.kind === 'interior' ? 'Soft natural daylight from the windows, realistic shadows, ' : 'Landscaped garden, paving, clear sky, realistic shadows, ') +
-    'professional architectural photography, 24mm lens, sharp, high dynamic range, no people, no text, no watermark.'
+  const inside = v.kind === 'interior' || !!v.interior
+  const subject = inside && room ? `the ${room.name.toLowerCase()} interior` : inside ? 'this interior' : v.ortho ? 'this architectural elevation of the house' : v.kind === 'custom' ? 'this view of the building' : 'the exterior of this house'
+  const night = /dusk|night|evening|blue hour/i.test(style)
+  return [
+    `Image 1 is an accurate 3D model view. Turn it into a photorealistic, professional architectural visualisation of ${subject}, with the quality of a V-Ray or Corona render by a top visualisation studio.`,
+    'GEOMETRY IS FIXED: keep exactly the same camera position, lens and framing, and exactly the same architecture: the same number of floors, the same walls, roof shape, gables, columns, arches, balconies, railings, stairs, every door and window in the same place and size, and the same furniture layout. Do not add, remove, move or resize anything; do not add floors, windows or rooms. Only make it real.',
+    withOriginal ? 'Image 2 is the user\'s original photo of the real design: match its facade materials, colours, textures and finishes wherever they are visible, while keeping the geometry of image 1.' : '',
+    v.ortho ? 'Keep it a straight orthographic elevation with no perspective, every vertical and horizontal line straight, the building centred, a soft daylight and a light, clean background.' : '',
+    `Materials and light: physically based materials (real stone, plaster, timber grain, brushed metal, reflective glass with subtle reflections, marble veining, fabric texture), global illumination, soft area-light shadows, ambient occlusion in corners, correct scale of every texture. Style: ${style || 'modern, tasteful, high-end finishes'}.`,
+    inside
+      ? `Interior photography: ${night ? 'warm interior lighting on, lamps and downlights glowing, dark blue sky outside the windows' : 'soft natural daylight from the windows balanced with warm accent lighting'}, styled like a premium interior design magazine: tasteful decor, cushions, throws, books, plants and art where they fit, no clutter.`
+      : `Exterior photography: ${night ? 'blue-hour sky, warm light glowing from every window and the garden lights' : 'clear sky with soft clouds, late-morning sun'}, manicured landscaping and paving matching the model, two-point perspective with vertical lines kept vertical.`,
+    'Sharp, high dynamic range, natural colours, realistic depth of field only where a photographer would use it. No people, no text, no watermark, no borders.',
+  ].filter(Boolean).join(' ')
 }
 export const videoPrompt = (v: View) => v.kind === 'exterior'
   ? 'Slow smooth cinematic drone orbit around the house, steady camera, the architecture stays exactly the same, natural light, no people, no text.'
@@ -146,7 +177,7 @@ const rank = (v: View, b: Building) => {
 }
 /** The order the camera visits the rendered views: drone in, front, through the house floor by floor, out the back. */
 export function filmOrder(b: Building, views: View[], stills: Map<string, Render>): { view: View; still: Render }[] {
-  return views.filter(v => stills.has(v.id)).sort((x, y) => rank(x, b) - rank(y, b)).map(v => ({ view: v, still: stills.get(v.id)! }))
+  return views.filter(v => stills.has(v.id) && !v.ortho).sort((x, y) => rank(x, b) - rank(y, b)).map(v => ({ view: v, still: stills.get(v.id)! }))
 }
 export function transitionPrompt(a: View, b: View, style: string) {
   const inside = (v: View) => v.kind === 'interior'
@@ -171,4 +202,23 @@ export async function joinFilm(clips: string[], title: string, onStep?: (s: stri
     if (s.status === 'error') throw new ApiError(s.error || "Couldn't join the film.")
     if (Date.now() - started > 20 * 60_000) throw new ApiError('Joining the film is taking too long. Please try again.')
   }
+}
+
+/** True for a photo (colourful, textured), false for a drawing or plan (mostly white paper). */
+export function looksLikePhoto(data: string): Promise<boolean> {
+  if (!data.startsWith('data:image')) return Promise.resolve(false)
+  return new Promise(resolve => {
+    const img = new Image()
+    img.onload = () => {
+      const c = document.createElement('canvas'); c.width = 64; c.height = 64
+      const g = c.getContext('2d')!; g.drawImage(img, 0, 0, 64, 64)
+      const px = g.getImageData(0, 0, 64, 64).data
+      let white = 0, sat = 0
+      for (let i = 0; i < px.length; i += 4) { const r = px[i], gg = px[i + 1], bb = px[i + 2], mx = Math.max(r, gg, bb), mn = Math.min(r, gg, bb); if (mn > 215) white++; sat += mx ? (mx - mn) / mx : 0 }
+      const n = px.length / 4
+      resolve(white / n < 0.45 && sat / n > 0.12)
+    }
+    img.onerror = () => resolve(false)
+    img.src = data
+  })
 }
