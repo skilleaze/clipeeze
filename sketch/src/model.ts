@@ -157,6 +157,7 @@ export function normalize(input: unknown): Building {
     if ((type === 'balcony' || type === 'box') && !o.polygon && !o.a && !o.at) continue
     details.push(o)
   }
+  upgradeLegacyStairs(levels, furniture, details, uid)
   const fin = m.finishes || {}
   const finishes: Finishes = {}
   for (const k of ['exteriorWall', 'interiorWall', 'roof', 'floor', 'ground', 'frame'] as const) { const f = finish(fin[k]); if (f) finishes[k] = f }
@@ -172,6 +173,62 @@ export function normalize(input: unknown): Building {
     materials: Object.fromEntries(Object.entries(DEFAULT_MATERIALS).map(([k, d]) => [k, color(mats[k], d)])) as unknown as Materials,
     details, finishes,
   }
+}
+/**
+ * Older projects drew an indoor staircase as a pile of solid "step" boxes (each one taller than the last).
+ * Turn such a pile into one proper stair detail, so it gets real treads, a landing, a railing and a
+ * hole in the floor above, and drop the leftover "stairs" box that marked the opening upstairs.
+ */
+function upgradeLegacyStairs(levels: Level[], furniture: Furniture[], details: Detail[], uid: (v: unknown, p: string) => string) {
+  const drop = new Set<Furniture>()
+  for (const lv of levels) {
+    if (details.some(d => d.type === 'stair' && d.level === lv.id)) continue
+    const pile = furniture.filter(f => f.level === lv.id && /^steps?$/.test(f.type) && f.h != null).sort((p, q) => q.h! - p.h!)
+    if (!pile.length || pile[0].h! < 1.4) continue
+    // Follow the run down from the tallest step, keeping only steps next to the previous one
+    // (entrance steps elsewhere on the plot stay as they are).
+    const steps: Furniture[] = [pile[0]]
+    for (const s of pile.slice(1)) { const p = steps[steps.length - 1]; if (Math.hypot(s.x - p.x, s.y - p.y) < 1.6) steps.push(s) }
+    steps.reverse()
+    if (steps.length < 6) continue
+    // Split the pile into flights wherever the walking direction turns.
+    const flights: Furniture[][] = [[steps[0]]]
+    let dir: Pt | null = null
+    for (let i = 1; i < steps.length; i++) {
+      const p = steps[i - 1], q = steps[i]
+      const dx = q.x - p.x, dy = q.y - p.y, l = Math.hypot(dx, dy)
+      if (l < 0.05 || l > 2.5) { flights[flights.length - 1].push(q); continue }
+      const nd: Pt = [dx / l, dy / l]
+      if (dir && nd[0] * dir[0] + nd[1] * dir[1] < 0.7) flights.push([q])
+      else flights[flights.length - 1].push(q)
+      dir = nd
+    }
+    for (let i = flights.length - 2; i > 0; i--) if (flights[i].length < 2) { flights[i + 1].unshift(...flights[i]); flights.splice(i, 1) }
+    const f1 = flights[0]
+    if (f1.length < 2) continue
+    const s0 = f1[0], s1 = f1[f1.length - 1]
+    const l = Math.hypot(s1.x - s0.x, s1.y - s0.y) || 1
+    const u: Pt = [(s1.x - s0.x) / l, (s1.y - s0.y) / l]
+    const tread = Math.min(0.32, Math.max(0.25, s0.d))
+    const width = Math.min(2, Math.max(0.9, Math.max(...f1.map(s => s.w))))
+    const a: Pt = [round(s0.x - u[0] * s0.d / 2), round(s0.y - u[1] * s0.d / 2)]
+    let shape = 'straight', side: 'left' | 'right' | undefined
+    const last = flights[flights.length - 1]
+    if (flights.length > 1 && last.length) {
+      const c = last.reduce((acc, s) => [acc[0] + s.x / last.length, acc[1] + s.y / last.length] as Pt, [0, 0] as Pt)
+      const off: Pt = [c[0] - s0.x, c[1] - s0.y]
+      side = u[0] * off[1] - u[1] * off[0] > 0 ? 'left' : 'right'
+      let ld: Pt = u
+      if (last.length >= 2) { const m2 = Math.hypot(last[last.length - 1].x - last[0].x, last[last.length - 1].y - last[0].y) || 1; ld = [(last[last.length - 1].x - last[0].x) / m2, (last[last.length - 1].y - last[0].y) / m2] }
+      shape = ld[0] * u[0] + ld[1] * u[1] < -0.5 ? 'u' : 'l'
+    }
+    details.push({ id: uid('d_stair_' + lv.id, 'D'), type: 'stair', level: lv.id, a, b: [round(a[0] + u[0]), round(a[1] + u[1])], width: round(width), depth: round(tread), style: `${shape} metal`, side, finish: 'marble' })
+    for (const s of steps) drop.add(s)
+    // The floor above now gets a real opening, so the old "stairs" marker there goes too.
+    const above = [...levels].sort((x, y) => x.elevation - y.elevation).find(o => o.elevation > lv.elevation + 0.5)
+    if (above) for (const f of furniture) if (f.level === above.id && /stair/.test(f.type) && Math.hypot(f.x - s0.x, f.y - s0.y) < 5) drop.add(f)
+  }
+  if (drop.size) { const keep = furniture.filter(f => !drop.has(f)); furniture.length = 0; furniture.push(...keep) }
 }
 const finish = (v: unknown): Finish | undefined => typeof v === 'string' && (FINISHES as readonly string[]).includes(v.toLowerCase()) ? v.toLowerCase() as Finish : undefined
 
