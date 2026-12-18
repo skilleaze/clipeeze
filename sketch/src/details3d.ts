@@ -1,6 +1,7 @@
 // Builds the architectural and site details (columns, arches, gables, balconies, steps, compound
 // walls, paving, trees, cars, lights…) as real geometry. Plan (x, y) and height h map to three (x, h, -y).
 import * as THREE from 'three'
+import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import type { Building, Detail, Finish, Pt } from './model'
 import { buildingBounds, levelOf, polygonArea, wallDir, wallLength } from './model'
 import { finishMaterial } from './finishes'
@@ -29,6 +30,20 @@ function lbox(m: THREE.Matrix4, u0: number, u1: number, v0: number, v1: number, 
   g.translate((u0 + u1) / 2, (v0 + v1) / 2, (n0 + n1) / 2)
   return placed(g, material, m, name)
 }
+/** A turned (lathe) baluster of height h standing at u along the railing, starting on the kerb. */
+function baluster(h: number, u: number) {
+  const pts = [[0.045, 0], [0.045, 0.06], [0.03, 0.09], [0.05, h * 0.3], [0.055, h * 0.42], [0.03, h * 0.55], [0.025, h * 0.75], [0.04, h * 0.88], [0.045, h * 0.94], [0.045, h]].map(([r, y]) => new THREE.Vector2(r, y))
+  const g = new THREE.LatheGeometry(pts, 10); g.translate(u, 0.12, 0); return g
+}
+const paints = new Map<string, THREE.MeshPhysicalMaterial>()
+/** Glossy car paint with a clear coat. */
+function carPaint(color: string) {
+  let m = paints.get(color)
+  if (!m) { m = new THREE.MeshPhysicalMaterial({ color, roughness: 0.32, metalness: 0.35, clearcoat: 1, clearcoatRoughness: 0.08 }); m.name = 'Car paint'; paints.set(color, m) }
+  return m
+}
+const CAR_GLASS = new THREE.MeshPhysicalMaterial({ color: '#1a2026', roughness: 0.04, metalness: 0.5, clearcoat: 1, clearcoatRoughness: 0.02 })
+const TAIL = new THREE.MeshStandardMaterial({ color: '#b3121b', roughness: 0.3, emissive: new THREE.Color('#5a0006'), emissiveIntensity: 0.6 })
 const extrude = (shape: THREE.Shape, depth: number) => new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false, curveSegments: 28 })
 /** Opening outline (rectangle or round-arched), inset by i. */
 export function openingShape(w: number, h: number, arched: boolean, i = 0) {
@@ -78,7 +93,17 @@ export function buildDetails(b: Building, root: THREE.Group, levelIds: Set<strin
       case 'arch': {
         const dir = dirOf(d.a!, d.b!), L = len(d.a!, d.b!), hw = L / 2, rise = Math.min(d.rise ?? Math.min(hw, 0.7), 3), dep = d.depth ?? 0.2
         const m = frame(mid(d.a!, d.b!), z - rise, dir, 1)
-        const s = new THREE.Shape(); s.moveTo(-hw, 0); s.lineTo(-hw, rise); s.lineTo(hw, rise); s.lineTo(hw, 0)
+        // Fill up to the underside of the slab or balcony above (within 1.2 m), so the arch reads as a solid
+        // arched opening in the verandah front instead of a floating band with a gap above it.
+        const am = mid(d.a!, d.b!), zl = z
+        let up = 0
+        for (const o of b.details) {
+          if ((o.type !== 'slab' && o.type !== 'balcony') || !o.polygon || !insidePoly(am, o.polygon)) continue
+          const under = levelOf(b, o.level).elevation + (o.z ?? 0) - (o.thickness ?? 0.18) - zl
+          if (under > 0.01 && under <= 1.2 && (!up || under < up)) up = under
+        }
+        const top = rise + up
+        const s = new THREE.Shape(); s.moveTo(-hw, 0); s.lineTo(-hw, top); s.lineTo(hw, top); s.lineTo(hw, 0)
         s.absellipse(0, 0, hw, Math.max(0.05, rise - 0.1), 0, Math.PI, false)
         const geo = extrude(s, dep); geo.translate(0, 0, -dep / 2)
         g.add(placed(geo, F(d, 'smooth', C.trim), m, 'Arch'))
@@ -103,9 +128,9 @@ export function buildDetails(b: Building, root: THREE.Group, levelIds: Set<strin
         g.add(placed(fg, F(d, 'smooth', C.grey), m, 'Gable face'))
         if (ra > 0) {
           const R = ra + 0.18, ring = new THREE.Shape(); ring.moveTo(R, 0); ring.absarc(0, 0, R, 0, Math.PI, false); ring.lineTo(-ra, 0); ring.absarc(0, 0, ra, Math.PI, 0, true); ring.lineTo(R, 0)
-          const rg = extrude(ring, 0.08); rg.translate(0, 0, -0.3); g.add(placed(rg, finishMaterial('stone'), m, 'Gable arch'))
+          const rg = extrude(ring, 0.08); rg.translate(0, 0, -0.3); g.add(placed(rg, finishMaterial('smooth', C.trim), m, 'Gable arch'))
           const disc = new THREE.Shape(); disc.moveTo(ra, 0); disc.absarc(0, 0, ra, 0, Math.PI, false); disc.lineTo(ra, 0)
-          const dg = extrude(disc, 0.02); dg.translate(0, 0, -0.03); g.add(placed(dg, finishMaterial('stone'), m, 'Gable arch recess'))
+          const dg = extrude(disc, 0.02); dg.translate(0, 0, -0.03); g.add(placed(dg, finishMaterial('plaster', '#dcd8cf'), m, 'Gable arch recess'))
         }
         // Fascia boards along both rakes and a band across the base.
         const Lr = Math.hypot(A, H) + 0.25, ang = Math.atan2(H, A)
@@ -304,18 +329,22 @@ export function buildDetails(b: Building, root: THREE.Group, levelIds: Set<strin
   }
 
   function railing(g: THREE.Group, a: Pt, c: Pt, z: number, H: number, style: string, d: Detail) {
-    const L = len(a, c), m = frame(mid(a, c), z, dirOf(a, c), 1), dark = finishMaterial('charcoal')
+    const L = len(a, c), m = frame(mid(a, c), z, dirOf(a, c), 1)
+    // The railing takes the colour and finish the design asks for (dark brown teak, white balusters, black metal).
+    const rf = d.finish && ['wood', 'walnut', 'metal', 'charcoal', 'gold', 'smooth', 'plaster'].includes(d.finish) ? d.finish : undefined
+    const own = rf || d.color ? finishMaterial(rf ?? (style === 'wood' ? 'wood' : 'smooth'), d.color) : null
+    const dark = own ?? finishMaterial('charcoal')
     if (style === 'solid' || style === 'parapet') { g.add(lbox(m, -L / 2, L / 2, 0, H, -0.08, 0.08, d.finish ? F(d, 'plaster') : finishMaterial(b.finishes.exteriorWall ?? 'plaster', b.materials.exteriorWall), 'Parapet')); g.add(lbox(m, -L / 2 - 0.02, L / 2 + 0.02, H, H + 0.05, -0.1, 0.1, finishMaterial('smooth', C.trim), 'Parapet cap')); return }
     g.add(lbox(m, -L / 2, L / 2, 0, 0.12, -0.08, 0.08, dark, 'Railing kerb'))
-    g.add(lbox(m, -L / 2, L / 2, H - 0.06, H, -0.04, 0.04, style === 'wood' ? finishMaterial('wood') : dark, 'Handrail'))
+    g.add(lbox(m, -L / 2, L / 2, H - 0.07, H, -0.05, 0.05, own ?? (style === 'wood' ? finishMaterial('wood') : dark), 'Handrail'))
     if (style === 'glass') {
       g.add(lbox(m, -L / 2 + 0.03, L / 2 - 0.03, 0.12, H - 0.06, -0.008, 0.008, finishMaterial('glass', '#b9d0d6'), 'Railing glass'))
       for (let u = -L / 2 + 1.2; u < L / 2 - 0.4; u += 1.2) g.add(lbox(m, u - 0.01, u + 0.01, 0.12, H - 0.06, -0.012, 0.012, dark, 'Glass joint'))
     } else if (style === 'balusters') {
-      const mat = finishMaterial('smooth', C.trim)
-      for (let u = -L / 2 + 0.1; u < L / 2 - 0.05; u += 0.2) { const c2 = new THREE.CylinderGeometry(0.035, 0.05, H - 0.18, 10); c2.translate(u, 0.12 + (H - 0.18) / 2, 0); g.add(placed(c2, mat, m, 'Baluster')) }
+      const mat = own ?? finishMaterial('smooth', C.trim)
+      for (let u = -L / 2 + 0.1; u < L / 2 - 0.05; u += 0.16) g.add(placed(baluster(H - 0.19, u), mat, m, 'Baluster'))
     } else {
-      const mat = style === 'wood' ? finishMaterial('wood') : dark
+      const mat = own ?? (style === 'wood' ? finishMaterial('wood') : dark)
       for (let u = -L / 2; u <= L / 2; u += 0.11) g.add(lbox(m, u - 0.01, u + 0.01, 0.12, H - 0.06, -0.01, 0.01, mat, 'Baluster'))
     }
   }
@@ -370,27 +399,63 @@ export function buildDetails(b: Building, root: THREE.Group, levelIds: Set<strin
     const H = d.height ?? 5, R = d.radius ?? H * 0.33
     const tr = new THREE.Mesh(new THREE.CylinderGeometry(0.12 * H / 5, 0.18 * H / 5, H * 0.5, 10), trunk); tr.position.set(p[0], z + H * 0.25, -p[1]); tr.castShadow = true; g.add(tr)
     if (d.style === 'conifer') { const c = new THREE.Mesh(new THREE.ConeGeometry(R, H * 0.8, 16), leafA); c.position.set(p[0], z + H * 0.55, -p[1]); c.castShadow = true; g.add(c); return }
-    for (let i = 0; i < 4; i++) {
-      const s = new THREE.Mesh(new THREE.SphereGeometry(R * (0.6 + r(i) * 0.35), 18, 12), i % 2 ? leafA : leafB)
-      s.position.set(p[0] + (r(i + 5) - 0.5) * R, z + H * 0.62 + r(i + 9) * H * 0.25, -p[1] + (r(i + 13) - 0.5) * R); s.scale.y = 0.8; s.castShadow = true; s.name = 'Canopy'; g.add(s)
+    // Canopy: many lumpy leaf clusters (displaced, flat-shaded) so it reads as foliage, not a ball.
+    const n = 9
+    for (let i = 0; i < n; i++) {
+      const rr = R * (0.42 + r(i) * 0.3), geo = mergeVertices(new THREE.IcosahedronGeometry(rr, 3)), pos = geo.attributes.position
+      for (let k = 0; k < pos.count; k++) { const f = 1 + (r(i * 97 + k) - 0.5) * 0.38; pos.setXYZ(k, pos.getX(k) * f, pos.getY(k) * f, pos.getZ(k) * f) }
+      geo.computeVertexNormals()
+      const ang = i / n * Math.PI * 2 + r(i + 3), rad = i === 0 ? 0 : R * (0.35 + r(i + 7) * 0.4)
+      const s = new THREE.Mesh(geo, i % 3 ? leafA : leafB)
+      s.position.set(p[0] + Math.cos(ang) * rad, z + H * 0.6 + (i === 0 ? H * 0.2 : r(i + 9) * H * 0.22), -p[1] + Math.sin(ang) * rad); s.scale.y = 0.85; s.castShadow = true; s.receiveShadow = true; s.name = 'Canopy'; g.add(s)
     }
+    for (let i = 0; i < 3; i++) { const br = new THREE.Mesh(new THREE.CylinderGeometry(0.03 * H / 5, 0.06 * H / 5, H * 0.3, 6), trunk); const ang = r(i + 30) * Math.PI * 2; br.position.set(p[0] + Math.cos(ang) * 0.25, z + H * 0.55, -p[1] + Math.sin(ang) * 0.25); br.rotation.set(Math.sin(ang) * 0.5, 0, -Math.cos(ang) * 0.5); g.add(br) }
     if (d.style === 'frangipani') for (let i = 0; i < 30; i++) { const f = new THREE.Mesh(new THREE.SphereGeometry(0.05, 6, 4), finishMaterial('smooth', '#fdf3dc')); const a = r(i + 40) * 7, rr = R * (0.4 + r(i + 80) * 0.6); f.position.set(p[0] + Math.cos(a) * rr * 0.8, z + H * 0.78 + r(i) * H * 0.15, -p[1] + Math.sin(a) * rr * 0.8); g.add(f) }
   }
 
   function car(g: THREE.Group, d: Detail, z: number) {
     const a = (d.rotation ?? 0) * Math.PI / 180, m = frame(d.at!, z, [Math.cos(a), Math.sin(a)], -1)
-    const suv = d.style === 'suv' || d.style === 'jeep', L = suv ? 4.4 : 4.6, W = suv ? 1.85 : 1.8
-    const body = finishMaterial('metal', d.color ?? '#f2f2ef'), dark = finishMaterial('charcoal', '#1c1c1c'), glass = finishMaterial('glass')
-    const H0 = 0.32, H1 = suv ? 1.05 : 0.9, H2 = suv ? 1.75 : 1.42
-    g.add(lbox(m, -L / 2, L / 2, H0, H1, -W / 2, W / 2, body, 'Car body'))
-    const cab0 = suv ? -L / 2 + 0.2 : -L / 2 + 0.95, cab1 = suv ? L / 2 - 1.1 : L / 2 - 1.35
-    g.add(lbox(m, cab0, cab1, H1, H2 - 0.06, -W / 2 + 0.08, W / 2 - 0.08, glass, 'Car windows'))
-    g.add(lbox(m, cab0 - 0.02, cab1 + 0.02, H2 - 0.06, H2, -W / 2 + 0.06, W / 2 - 0.06, body, 'Car roof'))
-    for (const u of [-L / 2 + 0.8, L / 2 - 0.85]) for (const s of [-1, 1]) {
-      const wgeo = new THREE.CylinderGeometry(0.34, 0.34, 0.24, 20); wgeo.rotateX(Math.PI / 2); wgeo.translate(u, 0.34, s * (W / 2 - 0.1))
-      g.add(placed(wgeo, dark, m, 'Wheel'))
+    const st = d.style ?? 'sedan', box = /suv|jeep|4x4|pickup/.test(st), jeep = /jeep|4x4/.test(st)
+    const L = box ? (jeep ? 4.0 : 4.6) : st === 'hatch' ? 3.9 : 4.55, W = box ? 1.85 : 1.76
+    const body = carPaint(d.color ?? '#f2f2ef')
+    const dark = finishMaterial('charcoal', '#1b1b1c'), glass = CAR_GLASS, chrome = finishMaterial('metal', '#c9ccd0')
+    const R = box ? 0.38 : 0.32, axF = L / 2 - (box ? 0.75 : 0.85), axR = -L / 2 + (box ? 0.75 : 0.8)
+    // Side profiles (u along the car, nose at +u; v up): lower body to the belt line, then the glass house.
+    const P = (pts: number[][]) => { const sh = new THREE.Shape(); sh.moveTo(pts[0][0], pts[0][1]); for (const q of pts.slice(1)) sh.lineTo(q[0], q[1]); return sh }
+    const belt = box ? 1.12 : 0.95, roofH = box ? 1.85 : st === 'hatch' ? 1.5 : 1.44
+    const lower = box
+      ? P([[-L / 2, 0.42], [-L / 2, belt], [L / 2 - 0.12, belt], [L / 2, belt - 0.12], [L / 2, 0.42]])
+      : P([[-L / 2, 0.36], [-L / 2, 0.82], [-L / 2 + 0.2, belt], [L / 2 - 1.05, belt], [L / 2 - 0.12, 0.84], [L / 2, 0.7], [L / 2, 0.36]])
+    const house = box
+      ? P([[-L / 2 + 0.05, belt], [-L / 2 + 0.1, roofH], [L / 2 - 1.3, roofH], [L / 2 - 0.92, belt]])
+      : st === 'hatch'
+        ? P([[-L / 2 + 0.12, belt], [-L / 2 + 0.3, roofH], [L / 2 - 1.75, roofH], [L / 2 - 1.05, belt]])
+        : P([[-L / 2 + 0.85, belt], [-L / 2 + 1.3, roofH], [L / 2 - 1.75, roofH], [L / 2 - 1.05, belt]])
+    const ext = (sh: THREE.Shape, w: number, bevel: number) => { const geo = new THREE.ExtrudeGeometry(sh, { depth: w - 2 * bevel, bevelEnabled: bevel > 0, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 3 }); geo.translate(0, 0, -(w - 2 * bevel) / 2); return geo }
+    g.add(placed(ext(lower, W, 0.07), body, m, 'Car body'))
+    g.add(placed(ext(house, W - 0.18, 0.04), glass, m, 'Car glass'))
+    // Roof panel and pillars in body colour so the glass reads as windows.
+    const rf0 = box ? -L / 2 + 0.1 : st === 'hatch' ? -L / 2 + 0.3 : -L / 2 + 1.3, rf1 = L / 2 - (box ? 1.3 : 1.75)
+    g.add(lbox(m, rf0 - 0.02, rf1 + 0.02, roofH - 0.02, roofH + 0.05, -W / 2 + 0.1, W / 2 - 0.1, body, 'Car roof'))
+    const bp = (u0: number, u1: number, name: string) => { for (const sgn of [-1, 1]) g.add(lbox(m, u0, u1, belt, roofH, sgn * (W / 2 - 0.08) - 0.02, sgn * (W / 2 - 0.08) + 0.02, body, name)) }
+    bp((rf0 + rf1) / 2 - 0.05, (rf0 + rf1) / 2 + 0.05, 'B pillar')
+    if (box) g.add(lbox(m, -L / 2 + 0.95, L / 2 - 0.95, roofH + 0.05, roofH + 0.09, -W / 2 + 0.2, W / 2 - 0.2, dark, 'Roof rails'))
+    // Bumpers, lights, grille.
+    for (const [u0, u1] of [[L / 2 - 0.06, L / 2 + 0.06], [-L / 2 - 0.06, -L / 2 + 0.06]]) g.add(lbox(m, u0, u1, 0.3, 0.5, -W / 2 + 0.02, W / 2 - 0.02, box ? dark : body, 'Bumper'))
+    const lampV = box ? belt - 0.2 : 0.74
+    for (const sgn of [-1, 1]) {
+      g.add(lbox(m, L / 2 - 0.03, L / 2 + 0.02, lampV - 0.07, lampV + 0.06, sgn * (W / 2 - 0.3) - 0.17, sgn * (W / 2 - 0.3) + 0.17, finishMaterial('led'), 'Headlight'))
+      g.add(lbox(m, -L / 2 - 0.02, -L / 2 + 0.03, (box ? belt - 0.35 : 0.72) - 0.08, (box ? belt - 0.35 : 0.72) + 0.06, sgn * (W / 2 - 0.2) - 0.14, sgn * (W / 2 - 0.2) + 0.14, TAIL, 'Tail light'))
     }
-    for (const s of [-1, 1]) g.add(lbox(m, L / 2 - 0.02, L / 2 + 0.01, H1 - 0.28, H1 - 0.12, s * (W / 2 - 0.35) - 0.18, s * (W / 2 - 0.35) + 0.18, finishMaterial('led'), 'Headlight'))
+    g.add(lbox(m, L / 2 - 0.02, L / 2 + 0.03, lampV - 0.12, lampV + 0.04, -0.3, 0.3, dark, 'Grille'))
+    // Wheels: tyre, alloy rim, dark arch behind.
+    for (const u of [axF, axR]) for (const sgn of [-1, 1]) {
+      const zc = sgn * (W / 2 - 0.12)
+      const tyre = new THREE.CylinderGeometry(R, R, 0.26, 28); tyre.rotateX(Math.PI / 2); tyre.translate(u, R, zc); g.add(placed(tyre, dark, m, 'Tyre'))
+      const rim = new THREE.CylinderGeometry(R * 0.62, R * 0.62, 0.02, 20); rim.rotateX(Math.PI / 2); rim.translate(u, R, zc + sgn * 0.13); g.add(placed(rim, chrome, m, 'Rim'))
+      const hub = new THREE.CylinderGeometry(R * 0.18, R * 0.18, 0.03, 12); hub.rotateX(Math.PI / 2); hub.translate(u, R, zc + sgn * 0.145); g.add(placed(hub, dark, m, 'Hub'))
+    }
+    if (jeep) { const sp = new THREE.CylinderGeometry(R, R, 0.24, 24); sp.rotateZ(Math.PI / 2); sp.translate(-L / 2 - 0.14, belt - 0.1, 0); g.add(placed(sp, dark, m, 'Spare wheel')) }
   }
 }
 
@@ -412,3 +477,12 @@ function segDist(p: Pt, a: Pt, b: Pt) {
   return Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy)
 }
 export { wallLength }
+
+function insidePoly(p: Pt, poly: Pt[]) {
+  let inside = false
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const a = poly[i], c = poly[j]
+    if ((a[1] > p[1]) !== (c[1] > p[1]) && p[0] < (c[0] - a[0]) * (p[1] - a[1]) / (c[1] - a[1] || 1e-9) + a[0]) inside = !inside
+  }
+  return inside
+}

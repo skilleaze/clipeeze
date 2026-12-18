@@ -14,7 +14,7 @@ import { finishMaterial, glowMaterials, worldUVs } from './finishes'
 export type LightMode = 'day' | 'golden' | 'night'
 interface Look { sky: [string, string, string]; ground: string; fog: string; hemi: [string, string, number]; sun: [string, number, [number, number, number]]; sunDisc: number; env: number; exp: number; lamps: number; glow: number; glass: number; bloom: number }
 export const LOOKS: Record<LightMode, Look> = {
-  day: { sky: ['#6f9fd0', '#bfd6e8', '#e6eef0'], ground: '#8e8a7a', fog: '#dbe5ea', hemi: ['#e4eef7', '#b9a98a', 0.45], sun: ['#fff2df', 3.2, [-0.6, 0.85, 0.75]], sunDisc: 9, env: 0.9, exp: 1.0, lamps: 0, glow: 0.15, glass: 0, bloom: 0 },
+  day: { sky: ['#6f9fd0', '#bfd6e8', '#e6eef0'], ground: '#8e8a7a', fog: '#dbe5ea', hemi: ['#e4eef7', '#b9a98a', 0.45], sun: ['#fff2df', 3.2, [-0.62, 0.6, 0.78]], sunDisc: 9, env: 0.9, exp: 1.0, lamps: 0, glow: 0.15, glass: 0, bloom: 0 },
   golden: { sky: ['#35527f', '#d68f72', '#f3c48d'], ground: '#6e5a48', fog: '#e2b28d', hemi: ['#f2c9a8', '#8a7560', 0.35], sun: ['#ffa35a', 2.6, [0.85, 0.26, 0.6]], sunDisc: 7, env: 0.75, exp: 1.0, lamps: 0.55, glow: 1.4, glass: 0.35, bloom: 0.35 },
   night: { sky: ['#050a16', '#111e38', '#24375a'], ground: '#0d1018', fog: '#15223a', hemi: ['#5a72a6', '#16181d', 0.12], sun: ['#9fb4e0', 0.3, [-0.4, 0.7, 0.3]], sunDisc: 0.6, env: 0.35, exp: 1.15, lamps: 1, glow: 3.2, glass: 0.75, bloom: 0.6 },
 }
