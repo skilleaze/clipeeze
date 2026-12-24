@@ -240,7 +240,7 @@ export async function autoTopup(uid) {
     const c = await rpc("cz_auto_claim", { p_uid: uid });
     if (!c?.ok) return false;
     await dodo(`/subscriptions/${encodeURIComponent(c.sub)}/charge`, {
-      product_price: c.amount_cents, product_currency: "USD", product_description: "Clipeazy credits (pay as you go)", metadata: { uid, kind: "auto" },
+      product_price: c.amount_cents, product_currency: "USD", product_description: "Clipeazy credits (pay as you go)", metadata: { app: "clipeazy", uid, kind: "auto" },
     });
     return true;
   } catch (e) { console.error("auto top-up:", e.message); return false; }
@@ -258,6 +258,13 @@ function verifyDodo(raw, h) {
   });
 }
 
+// Remember which Dodo mode is in use; switching test/live resets Dodo ids from the other mode.
+if (billingOn && DODO_KEY) setTimeout(() => {
+  rpc("cz_dodo_mode", { p_mode: process.env.DODO_MODE === "live" ? "live" : "test" })
+    .then(changed => { if (changed) { plansCache.at = 0; console.log(`dodo: now in ${process.env.DODO_MODE === "live" ? "live" : "test"} mode, products will be recreated`); } })
+    .catch(e => console.error("dodo mode:", e.message));
+}, 2000);
+
 export function billingRoutes(limit) {
   const r = express.Router();
 
@@ -271,6 +278,10 @@ export function billingRoutes(limit) {
       const subId = d.subscription_id || null;
       const isUid = v => /^[0-9a-f-]{36}$/i.test(v || "");
       const owner = subId ? await rpc("cz_sub_owner", { p_sub: subId }) : null;
+      // The Dodo account is shared with other apps: only handle Clipeazy's own events.
+      const md = d.metadata || {};
+      const ours = md.app === "clipeazy" || (!md.app && ["plan", "auto", "autopay", "topup"].includes(md.kind)) || !!owner;
+      if (!ours) return res.json({ ok: true, ignored: true });
       const planSub = d.metadata?.kind === "plan" || owner?.kind === "plan";
       if (planSub && subId && ["subscription.active", "subscription.renewed", "subscription.plan_changed"].includes(ev.type)) {
         const uid = isUid(d.metadata?.uid) ? d.metadata.uid : owner?.uid;
@@ -370,8 +381,8 @@ export function billingRoutes(limit) {
       const out = await dodo("/checkouts", {
         product_cart: [{ product_id: product, quantity: 1 }],
         customer: { email: user.email },
-        metadata: { uid: user.id, kind: "plan", plan: pid },
-        subscription_data: { metadata: { uid: user.id, kind: "plan", plan: pid } },
+        metadata: { app: "clipeazy", uid: user.id, kind: "plan", plan: pid },
+        subscription_data: { metadata: { app: "clipeazy", uid: user.id, kind: "plan", plan: pid } },
         return_url: `${PUBLIC_URL}/?topup=done`,
       });
       if (!out.checkout_url) throw new Error("no checkout_url");
@@ -413,7 +424,7 @@ export function billingRoutes(limit) {
       const out = await dodo("/checkouts", {
         product_cart: [{ product_id: product, quantity: 1, amount: Math.round(dollars * 100) }],
         customer: { email: user.email },
-        metadata: { uid: user.id },
+        metadata: { app: "clipeazy", uid: user.id, kind: "topup" },
         return_url: returnUrl(req),
       });
       if (!out.checkout_url) throw new Error("no checkout_url");
@@ -435,7 +446,7 @@ export function billingRoutes(limit) {
         product_cart: [{ product_id: product, quantity: 1 }],
         customer: { email: user.email },
         subscription_data: { on_demand: { mandate_only: false, product_price: dollars * 100, product_currency: "USD", product_description: "Clipeazy credits (pay as you go)" } },
-        metadata: { uid: user.id, kind: "autopay", amount: String(dollars) },
+        metadata: { app: "clipeazy", uid: user.id, kind: "autopay", amount: String(dollars) },
         return_url: returnUrl(req),
       });
       if (!out.checkout_url) throw new Error("no checkout_url");
