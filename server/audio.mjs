@@ -67,6 +67,7 @@ export async function canUseVoice(uid, id) {
 }
 
 // Free daily allowance per user (resets each UTC day).
+const voiceCap = uid => billingOn ? rpc("cz_me", { p_uid: uid }).then(m => Number(m.plan_voices) || 3).catch(() => MAX_VOICES) : Promise.resolve(MAX_VOICES);
 const daily = new Map();
 function useFree(uid, kind, max) {
   const key = `${uid}:${kind}:${new Date().toISOString().slice(0, 10)}`;
@@ -155,7 +156,7 @@ export function audioRoutes(limit) {
 
   r.get("/info", async (req, res) => {
     const user = await userOf(req).catch(() => null);
-    res.json({ available: audioReady(), voices: VOICES, mine: await myVoices(user?.id), maxVoices: MAX_VOICES,
+    res.json({ available: audioReady(), voices: VOICES, mine: await myVoices(user?.id), maxVoices: user ? await voiceCap(user.id) : MAX_VOICES,
       free: { voicePerDay: FREE_VOICE_PER_DAY, musicPerDay: FREE_MUSIC_PER_DAY } });
   });
 
@@ -195,7 +196,7 @@ export function audioRoutes(limit) {
     if (!name) return res.status(400).json({ error: "Give the voice a name." });
     if (!file) return res.status(400).json({ error: "Record or upload a clear voice sample (MP3, WAV or M4A)." });
     if (file.buf.length > 20_000_000) return res.status(400).json({ error: "Keep the sample under 20 MB (about 1 minute is perfect)." });
-    if (!user.partner && (await myVoices(user.id)).length >= MAX_VOICES) return res.status(400).json({ error: `You can keep up to ${MAX_VOICES} voices. Delete one to add another.` });
+    if (!user.partner) { const cap = await voiceCap(user.id); if ((await myVoices(user.id)).length >= cap) return res.status(400).json({ error: `Your plan keeps up to ${cap} voices. Delete one, or move to a bigger plan.` }); }
     try {
       const out = await cloneVoice(user, name, file.buf, file.type);
       res.json({ id: out.voiceId, name, kind: "clone", sample: `data:audio/mpeg;base64,${out.buf.toString("base64")}` });
@@ -210,7 +211,7 @@ export function audioRoutes(limit) {
     const name = String(req.body?.name || "").trim().slice(0, 40);
     if (description.length < 15) return res.status(400).json({ error: "Describe the voice in a sentence (at least 15 letters)." });
     if (!name) return res.status(400).json({ error: "Give the voice a name." });
-    if (!user.partner && (await myVoices(user.id)).length >= MAX_VOICES) return res.status(400).json({ error: `You can keep up to ${MAX_VOICES} voices. Delete one to add another.` });
+    if (!user.partner) { const cap = await voiceCap(user.id); if ((await myVoices(user.id)).length >= cap) return res.status(400).json({ error: `Your plan keeps up to ${cap} voices. Delete one, or move to a bigger plan.` }); }
     const line = "Hello there! Thanks for listening. I can read your scripts, ads and stories in exactly this voice, clearly and naturally, every single time.";
     const paid = await charge(req, res, Math.max(0.002, line.length * PRICE.design), "Voice design"); if (!paid) return;
     let id;

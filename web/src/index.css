@@ -680,3 +680,36 @@ button.link.center { display: block; margin: 12px auto 0; }
 .tiers small { font-size: 12.5px; color: rgba(255,255,255,.72); }
 .free-tag { font-style: normal; font-size: 11px; font-weight: 700; margin-left: 6px; padding: 2px 7px; border-radius: 999px; background: var(--grad); color: #fff; }
 .made-note { margin-bottom: 12px; padding: 10px 14px; border-radius: 14px; background: rgba(80,200,140,.12); border: 1px solid rgba(80,200,140,.35); font-size: 14px; }
+
+/* Plans */
+.plans-modal { width: min(1120px, 95vw) !important; padding: 26px 30px 22px !important; }
+.plans-head { text-align: center; max-width: 720px; margin: 0 auto 22px; }
+.plans-head h2 { font-family: 'Instrument Serif', serif; font-weight: 400; font-size: clamp(34px, 4.4vw, 52px); margin: 0 0 8px; letter-spacing: -.01em; }
+.plans-head p { color: rgba(255,255,255,.75); font-size: 15px; line-height: 1.5; margin: 0; }
+.plans-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+@media (max-width: 980px) { .plans-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 560px) { .plans-grid { grid-template-columns: 1fr; } .plans-modal { padding: 20px 16px !important; } }
+.plan-tier { position: relative; display: flex; flex-direction: column; gap: 6px; padding: 22px 18px 18px; border-radius: 22px; background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.13); }
+.plan-tier.hot { background: linear-gradient(160deg, rgba(255,122,69,.18), rgba(255,61,139,.14) 45%, rgba(168,85,247,.2)); border-color: rgba(255,61,139,.55); box-shadow: 0 20px 60px -24px rgba(255,61,139,.55); }
+.plan-tier.mine { border-color: rgba(80,200,140,.6); }
+.tier-badge { position: absolute; top: -11px; left: 18px; background: var(--grad); color: #fff; font-size: 11.5px; font-weight: 700; padding: 4px 10px; border-radius: 999px; letter-spacing: .02em; }
+.plan-tier h3 { margin: 0; font-size: 19px; font-weight: 600; }
+.tier-tag { margin: 0; font-size: 13px; color: rgba(255,255,255,.65); min-height: 18px; }
+.tier-price { display: flex; align-items: baseline; gap: 4px; margin: 10px 0 2px; }
+.tier-price b { font-family: 'Instrument Serif', serif; font-weight: 400; font-size: 46px; line-height: 1; }
+.tier-price span { color: rgba(255,255,255,.65); font-size: 14px; }
+.tier-credits { font-size: 13.5px; font-weight: 600; color: #ffb38f; margin-bottom: 8px; }
+.plan-tier ul { list-style: none; margin: 4px 0 16px; padding: 0; display: grid; gap: 8px; flex: 1; }
+.plan-tier li { position: relative; padding-left: 20px; font-size: 13.5px; color: rgba(255,255,255,.86); line-height: 1.4; }
+.plan-tier li::before { content: ''; position: absolute; left: 2px; top: 6px; width: 8px; height: 8px; border-radius: 50%; background: var(--grad); }
+.plan-tier .ghost.wide, .plan-tier .cta.wide { width: 100%; justify-content: center; }
+.center { text-align: center; }
+.pricing-btn { margin-right: 8px; }
+.plans-admin { display: grid; gap: 12px; margin: 12px 0; }
+.plan-admin-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; padding: 14px; border-radius: 16px; background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,.1); }
+.plan-admin-row label { display: grid; gap: 4px; font-size: 12.5px; color: rgba(255,255,255,.7); }
+.plan-admin-row input, .plan-admin-row textarea { font: inherit; font-size: 14px; color: #fff; background: rgba(0,0,0,.25); border: 1px solid rgba(255,255,255,.15); border-radius: 10px; padding: 8px 10px; }
+.plan-admin-row .wide-col { grid-column: 1 / -1; }
+.plan-admin-meta { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 14px; }
+.plan-admin-meta small { flex: 1; }
+@media (max-width: 760px) { .plan-admin-row { grid-template-columns: 1fr 1fr; } }

@@ -73,29 +73,8 @@ export default function Admin() {
         <button className="cta" onClick={() => post('/api/billing/admin/settings', form, 'Pricing saved')}>Save pricing</button>
       </div>
 
-      <div className="glass admin-card">
-        <h3>Membership</h3>
-        <p className="muted">New users pay this every month and get it back as credits. Members can then add any amount. {data.members ?? 0} active members.</p>
-        <div className="form-grid">
-          <label>Monthly price (USD)
-            <input type="number" min={1} max={1000} value={plan.price} onChange={e => setPlan({ ...plan, price: Number(e.target.value) })} />
-          </label>
-          <label>Bonus credits on membership
-            <select value={plan.bonus} onChange={e => setPlan({ ...plan, bonus: Number(e.target.value) })}>
-              {[0, 5, 10, 15, 20, 25, 30, 40, 50].map(p => <option key={p} value={p}>{p === 0 ? 'No bonus' : `+${p}%`}</option>)}
-            </select>
-            <small className={(1 + form.defaultMarkup / 100) * (1 + form.feePct / 100) / (1 + plan.bonus / 100) < 1 ? 'warn' : ''}>
-              {Math.floor(plan.price * 1000 * (1 + plan.bonus / 100)).toLocaleString('en-US')} credits a month · {(1 + form.defaultMarkup / 100) * (1 + form.feePct / 100) / (1 + plan.bonus / 100) < 1 ? `below cost by ${Math.round((1 - (1 + form.defaultMarkup / 100) * (1 + form.feePct / 100) / (1 + plan.bonus / 100)) * 100)}%` : `about ${Math.round(((1 + form.defaultMarkup / 100) * (1 + form.feePct / 100) / (1 + plan.bonus / 100) - 1) * 100)}% over cost`}
-            </small>
-          </label>
-          <label>Membership needed to buy credits
-            <select value={plan.required ? 'yes' : 'no'} onChange={e => setPlan({ ...plan, required: e.target.value === 'yes' })}>
-              <option value="yes">Yes</option><option value="no">No, anyone can buy</option>
-            </select>
-          </label>
-        </div>
-        <button className="cta" onClick={() => post('/api/billing/admin/plan', plan, 'Membership saved')}>Save membership</button>
-      </div>
+      <PlansEditor members={data.members ?? 0} markupFactor={(1 + form.defaultMarkup / 100) * (1 + form.feePct / 100)} required={plan.required}
+        onRequired={v => { setPlan({ ...plan, required: v }); post('/api/billing/admin/plan', { ...plan, required: v }, 'Saved') }} />
 
       <div className="glass admin-card">
         <h3>Offer</h3>
@@ -173,6 +152,48 @@ export default function Admin() {
           </table>
         </div>
       </div>
+    </div>
+  )
+}
+
+type AdminPlan = { id: string; name: string; tagline: string; price_cents: number; credits: number; voices: number; features: string[]; highlight: boolean; sort: number; active: boolean; members: number }
+function PlansEditor({ members, markupFactor, required, onRequired }: { members: number; markupFactor: number; required: boolean; onRequired: (v: boolean) => void }) {
+  const [plans, setPlans] = useState<AdminPlan[]>([])
+  const [msg, setMsg] = useState('')
+  const load = useCallback(() => { api<{ plans: AdminPlan[] }>('/api/billing/admin/plans', {}).then(r => setPlans(r.plans || [])).catch(e => setMsg((e as Error).message)) }, [])
+  useEffect(() => { load() }, [load])
+  const set = (i: number, patch: Partial<AdminPlan>) => setPlans(ps => ps.map((p, j) => j === i ? { ...p, ...patch } : p))
+  const save = async (p: AdminPlan) => {
+    try {
+      await api('/api/billing/admin/plans', {}, { method: 'POST', body: JSON.stringify({ ...p, price: p.price_cents / 100 }) })
+      setMsg(`${p.name} saved`); setTimeout(() => setMsg(''), 2500); load()
+    } catch (e) { setMsg((e as Error).message) }
+  }
+  return (
+    <div className="glass admin-card">
+      <div className="card-head-row"><h3>Plans</h3>{msg && <span className="saved-pill">{msg}</span>}</div>
+      <p className="muted">Monthly plans people subscribe to through Dodo. Each payment adds the plan's credits ($1 = 1,000 credits at your normal markup). Changing a price creates a new Dodo price for new subscribers. {members} active members.</p>
+      <div className="plans-admin">
+        {plans.map((p, i) => {
+          const value = p.credits / 1000, price = p.price_cents / 100
+          const margin = Math.round((markupFactor * price / value - 1) * 100)
+          return (
+            <div key={p.id} className="plan-admin-row">
+              <label>Name<input value={p.name} onChange={e => set(i, { name: e.target.value })} /></label>
+              <label>Price / month ($)<input type="number" min={1} value={price} onChange={e => set(i, { price_cents: Math.round(Number(e.target.value) * 100) })} /></label>
+              <label>Credits / month<input type="number" min={1000} step={1000} value={p.credits} onChange={e => set(i, { credits: Number(e.target.value) })} /></label>
+              <label>Saved voices<input type="number" min={0} value={p.voices} onChange={e => set(i, { voices: Number(e.target.value) })} /></label>
+              <label className="wide-col">Features (one per line)<textarea rows={3} value={p.features.join('\n')} onChange={e => set(i, { features: e.target.value.split('\n') })} /></label>
+              <div className="plan-admin-meta">
+                <small className={margin < 0 ? 'warn' : ''}>{margin < 0 ? `Below cost by about ${-margin}%` : `About ${margin}% profit over provider cost`} · {p.members} members</small>
+                <label className="check"><input type="checkbox" checked={p.highlight} onChange={e => set(i, { highlight: e.target.checked })} /> Most popular</label>
+                <label className="check"><input type="checkbox" checked={p.active} onChange={e => set(i, { active: e.target.checked })} /> Shown</label>
+                <button className="cta small" onClick={() => save({ ...p, features: p.features.filter(Boolean) })}>Save</button>
+              </div>
+            </div>)
+        })}
+      </div>
+      <label className="check"><input type="checkbox" checked={required} onChange={e => onRequired(e.target.checked)} /> A plan is needed before buying extra credits</label>
     </div>
   )
 }

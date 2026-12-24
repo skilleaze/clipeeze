@@ -10,7 +10,8 @@ import Audio from './Audio'
 import { Chevron, Close, Download, Lock, Play, Plus } from './icons'
 
 type Tab = Kind | 'avatar' | 'design' | 'library' | 'admin'
-type Membership = { active: boolean; until: string | null; cancelled: boolean; price: number; bonus: number; required: boolean }
+type Membership = { active: boolean; until: string | null; cancelled: boolean; price: number; bonus: number; required: boolean; complimentary?: boolean; id?: string | null; name?: string | null; credits?: number; voices?: number }
+type PlanInfo = { id: string; name: string; tagline: string; price_cents: number; credits: number; voices: number; features: string[]; highlight: boolean }
 type Me = { balance: number; markup: number; fee: number; isAdmin: boolean; payments: boolean; autoOn: boolean; autoAmount: number; plan: Membership }
 setAuthGetter(accessToken)
 type Plan = 'all' | 'google'
@@ -31,6 +32,8 @@ export default function App() {
   const [me, setMe] = useState<Me | null>(null)
   const [credits, setCredits] = useState(false)
   const [askSignIn, setAskSignIn] = useState(false)
+  const [pricing, setPricing] = useState(() => location.pathname === '/pricing' || new URLSearchParams(location.search).has('plans'))
+  useEffect(() => { const on = () => setAskSignIn(true); window.addEventListener('clipeeze:signin', on); return () => window.removeEventListener('clipeeze:signin', on) }, [])
   const [offer, setOffer] = useState<{ pct: number; label: string | null; ends: string | null } | null>(null)
   const models = useMemo(() => allModels(local).filter(m => !bill || (m.provider !== 'google' && m.provider !== 'local' && (m.provider !== 'cloudflare' || freeCloud) && (m.provider !== 'runware' || m.rates.length > 0))), [local, bill, freeCloud])
 
@@ -211,6 +214,7 @@ export default function App() {
           {!bill && (spent > 0 || freeCount > 0) && <span className="spent" title="Provider costs of generations on this device">Spent {spent > 0 ? fmtCost(spent) : '$0'}{freeCount ? ` · ${freeCount} free` : ''}</span>}
           {bill ? (user && me && <button className="credits-pill" onClick={() => setCredits(true)}><span>{fmtCredits(toCredits(me.balance))}</span><small>credits</small><em>Add</em></button>)
             : <button className={`keybtn ${anyKey ? 'ok' : ''}`} onClick={() => setShowKey(true)}><span className="dot" />{anyKey ? 'API keys' : 'Add API keys'}</button>}
+          {bill && !me?.plan?.active && <button className="ghost small pricing-btn" onClick={() => setPricing(true)}>Pricing</button>}
           {cloudOn && (user ? <AccountMenu user={user} onLogout={logout} /> : <button className="gbtn" onClick={() => signInWithGoogle().catch(e => setSyncNote(e.message))}><GoogleG /> Sign in</button>)}
         </div>
       </header>
@@ -253,13 +257,15 @@ export default function App() {
         if (user) saveVault(k).catch(() => setSyncNote('Couldn’t save your keys to your account. They’re saved on this device.'))
       }} />}
       {viewer && <Viewer job={viewer} onClose={() => setViewer(null)} />}
+      {pricing && !credits && <PlansModal current={me?.plan?.active ? me.plan.id || null : null} offer={offer?.pct ?? 0} payments={!!me?.payments || !user} member={!!me?.plan?.active && !me?.plan?.complimentary}
+        onChanged={() => { refreshMe(); setPricing(false) }} onClose={() => { setPricing(false); if (location.pathname === '/pricing') history.replaceState(null, '', '/') }} />}
       {credits && <CreditsModal offer={offer?.pct ?? 0} balance={toCredits(me?.balance ?? 0)} payments={!!me?.payments} autoOn={!!me?.autoOn} autoAmount={me?.autoAmount ?? 10} plan={me?.plan ?? null} onChanged={refreshMe} onClose={() => setCredits(false)} />}
       {askSignIn && <div className="overlay" onClick={() => setAskSignIn(false)}><div className="modal small-modal" onClick={e => e.stopPropagation()}>
         <div className="modal-head"><h3>Sign in to create</h3><button className="x" onClick={() => setAskSignIn(false)} title="Close"><Close size={16} /></button></div>
         <p className="modal-sub">Sign in with Google so your credit and your creations are saved to your account.</p>
         <button className="cta wide" onClick={() => signInWithGoogle().catch(e => setSyncNote(e.message))}><GoogleG /> Continue with Google</button>
       </div></div>}
-      <nav className="legal-links"><a href="/privacy.html">Privacy</a><a href="/terms.html">Terms</a><a href="/brand">Brand</a></nav>
+      <nav className="legal-links"><a href="/pricing" onClick={e => { e.preventDefault(); setPricing(true) }}>Pricing</a><a href="/privacy.html">Privacy</a><a href="/refunds.html">Refunds</a><a href="/terms.html">Terms</a><a href="/brand">Brand</a></nav>
     </div>
   )
 }
@@ -687,8 +693,8 @@ function CreditsModal({ offer, balance, payments, autoOn, autoAmount, plan, onCh
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
   const member = !plan || !plan.required || plan.active
-  const price = plan?.price ?? 20
-  const monthly = Math.floor(price * CREDITS_PER_USD * (1 + (plan?.bonus ?? 0) / 100))
+  const [view, setView] = useState<'credits' | 'plans'>(member ? 'credits' : 'plans')
+  const monthly = plan?.credits || Math.floor((plan?.price ?? 19) * CREDITS_PER_USD)
   const dollars = amount === 'custom' ? Math.floor(Number(custom)) : amount
   const go = async (path: string, body: unknown, redirect = true) => {
     setErr(''); setBusy(true)
@@ -700,28 +706,16 @@ function CreditsModal({ offer, balance, payments, autoOn, autoAmount, plan, onCh
   }
   const renew = plan?.until ? new Date(plan.until).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) : ''
   return (
+    view === 'plans' ? <PlansModal current={plan?.active ? plan?.id || null : null} offer={offer} payments={payments} member={!!plan?.active && !plan?.complimentary}
+      onBack={member ? () => setView('credits') : undefined} onChanged={() => { onChanged(); setView('credits') }} onClose={onClose} /> :
     <div className="overlay" onClick={onClose}><div className="modal small-modal" onClick={e => e.stopPropagation()}>
-      <div className="modal-head"><h3>{member ? 'Credits' : 'Become a member'}</h3><button className="x" onClick={onClose} title="Close"><Close size={16} /></button></div>
-      {!member ? <>
-        <div className="plan-card">
-          <div className="plan-top"><span className="plan-name">Clipeazy Member</span><b>${price}<small>/month</small></b></div>
-          <ul>
-            <li><b>{fmtCredits(monthly)} credits</b> every month{plan?.bonus ? ` (${plan.bonus}% bonus included)` : ''}</li>
-            <li>Videos, images, avatars and designs with the best AI models</li>
-            <li>Add more credits whenever you need them</li>
-            <li>Unused credits stay in your account</li>
-            <li>Cancel any time</li>
-          </ul>
-        </div>
-        {offer > 0 && <div className="offer-note"><b>{offer}% off</b> everything you create right now.</div>}
-        {balance > 0 && <p className="modal-sub">You still have {fmtCredits(balance)} credits to use.</p>}
-        {err && <p className="err-line">{err}</p>}
-        <button className="cta wide" disabled={busy || !payments} onClick={() => go('/api/billing/plan', {})}>{!payments ? 'Payments coming soon' : busy ? 'Opening secure checkout…' : `Join for $${price}/month`}</button>
-      </> : <>
+      <div className="modal-head"><h3>Credits</h3><button className="x" onClick={onClose} title="Close"><Close size={16} /></button></div>
+      {false ? null : <>
         <div className="balance-box"><span>You have</span><b>{fmtCredits(balance)} <small>credits</small></b></div>
         {plan?.active && <div className="member-line">
-          <span><b>Member</b> · {plan.cancelled ? `ends ${renew}` : `${fmtCredits(monthly)} credits again on ${renew}`}</span>
-          {plan.cancelled
+          <span><b>{plan.complimentary ? 'Free for life' : plan.name || 'Member'}</b>{plan.complimentary ? '' : ` · ${plan.cancelled ? `ends ${renew}` : `${fmtCredits(monthly)} credits again on ${renew}`}`}</span>
+          {!plan.complimentary && <button className="link" onClick={() => setView('plans')}>Change plan</button>}
+          {plan.complimentary ? null : plan.cancelled
             ? <button className="link" disabled={busy} onClick={() => go('/api/billing/plan/resume', {}, false)}>Keep membership</button>
             : <button className="link" disabled={busy} onClick={() => { if (confirm('Cancel your membership? You keep it until ' + renew + ' and your credits stay.')) go('/api/billing/plan/cancel', {}, false) }}>Cancel</button>}
         </div>}
@@ -746,6 +740,52 @@ function CreditsModal({ offer, balance, payments, autoOn, autoAmount, plan, onCh
         </div>
       </>}
       <p className="fine">Secure card payment by Dodo Payments.</p>
+    </div></div>
+  )
+}
+
+function PlansModal({ current, offer, payments, member, onBack, onChanged, onClose }: { current: string | null; offer: number; payments: boolean; member: boolean; onBack?: () => void; onChanged: () => void; onClose: () => void }) {
+  const [plans, setPlans] = useState<PlanInfo[] | null>(null)
+  const [busy, setBusy] = useState('')
+  const [err, setErr] = useState('')
+  useEffect(() => { fetch('/api/billing/plans').then(r => r.json()).then(r => setPlans(r.plans || [])).catch(() => setPlans([])) }, [])
+  const choose = async (p: PlanInfo) => {
+    if (member && !confirm(`Switch to ${p.name} for $${p.price_cents / 100} a month? It's charged now, ${fmtCredits(p.credits)} credits are added right away, and your monthly date restarts today.`)) return
+    setErr(''); setBusy(p.id)
+    try {
+      const r = await api<{ url?: string; changed?: boolean }>('/api/billing/plan', {}, { method: 'POST', body: JSON.stringify({ plan: p.id }) })
+      if (r.url) { location.href = r.url; return }
+      setBusy(''); onChanged()
+    } catch (e) {
+      setBusy('')
+      if ((e as ApiError).code === 'signin') { window.dispatchEvent(new Event('clipeeze:signin')); onClose(); return }
+      setErr((e as Error).message)
+    }
+  }
+  return (
+    <div className="overlay" onClick={onClose}><div className="modal plans-modal" onClick={e => e.stopPropagation()}>
+      <div className="modal-head">{onBack ? <button className="link" onClick={onBack}>Back</button> : <span />}<button className="x" onClick={onClose} title="Close"><Close size={16} /></button></div>
+      <div className="plans-head">
+        <h2>Choose your plan</h2>
+        <p>Every plan includes all of Clipeazy: videos, images, posters, motion graphics, talking avatars, voiceovers and music. Credits renew every month, unused credits stay, and you can add more any time.</p>
+        {offer > 0 && <div className="offer-note"><b>{offer}% off</b> everything you create right now.</div>}
+      </div>
+      {!plans ? <p className="muted center">Loading plans…</p> :
+        <div className="plans-grid">{plans.map(p => (
+          <div key={p.id} className={`plan-tier ${p.highlight ? 'hot' : ''} ${current === p.id ? 'mine' : ''}`}>
+            {p.highlight && <span className="tier-badge">Most popular</span>}
+            <h3>{p.name}</h3>
+            <p className="tier-tag">{p.tagline}</p>
+            <div className="tier-price"><b>${p.price_cents % 100 ? (p.price_cents / 100).toFixed(2) : p.price_cents / 100}</b><span>/month</span></div>
+            <div className="tier-credits">{fmtCredits(p.credits)} credits a month</div>
+            <ul>{p.features.map(f => <li key={f}>{f}</li>)}</ul>
+            <button className={p.highlight ? 'cta wide' : 'ghost wide'} disabled={!!busy || !payments || current === p.id} onClick={() => choose(p)}>
+              {current === p.id ? 'Your plan' : busy === p.id ? 'Opening secure checkout…' : !payments ? 'Coming soon' : member ? `Switch to ${p.name}` : `Start ${p.name}`}
+            </button>
+          </div>))}
+        </div>}
+      {err && <p className="err-line center">{err}</p>}
+      <p className="fine center">Secure card payment by Dodo Payments. Billed monthly, cancel any time from your account. Prices in USD; local taxes may apply at checkout.</p>
     </div></div>
   )
 }

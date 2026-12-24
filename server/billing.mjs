@@ -204,21 +204,29 @@ async function autopayProduct() {
   await rpc("cz_admin_product", { p_product: id, p_kind: "sub" });
   return id;
 }
-// Monthly membership: a recurring plan whose payments become credits each month.
-async function planProduct(priceCents) {
-  if (process.env.DODO_PLAN_PRODUCT_ID) return process.env.DODO_PLAN_PRODUCT_ID;
-  const existing = await rpc("cz_admin_product", { p_product: null, p_kind: "plan" });
-  if (existing) return existing;
+// Membership plans (Starter, Creator, Pro, Studio): one recurring Dodo product per plan.
+// Each monthly payment adds that plan's credits.
+const PLAN_ID = /^[a-z0-9-]{2,24}$/;
+async function planProduct(plan) {
+  if (plan.dodo_product_id) return plan.dodo_product_id;
   const p = await dodo("/products", {
-    name: "Clipeazy membership", description: "Monthly Clipeazy membership. Your payment comes back as credits every month. Cancel any time.",
+    name: `Clipeazy ${plan.name}`, description: `Clipeazy ${plan.name} membership: ${Number(plan.credits).toLocaleString("en-US")} credits every month. Cancel any time.`,
     tax_category: "digital_products",
-    price: { type: "recurring_price", currency: "USD", price: priceCents, discount_bps: 0, purchasing_power_parity: false, tax_inclusive: false,
+    price: { type: "recurring_price", currency: "USD", price: plan.price_cents, discount_bps: 0, purchasing_power_parity: false, tax_inclusive: false,
       payment_frequency_count: 1, payment_frequency_interval: "Month", subscription_period_count: 10, subscription_period_interval: "Year" },
   });
   const id = p.product_id || p.id;
   if (!id) throw new Error("Dodo did not return a product id");
-  await rpc("cz_admin_product", { p_product: id, p_kind: "plan" });
+  await rpc("cz_plan_product", { p_id: plan.id, p_product: id });
   return id;
+}
+let plansCache = { at: 0, list: [] };
+export async function publicPlans() {
+  if (Date.now() - plansCache.at < 60_000 && plansCache.list.length) return plansCache.list;
+  const r = await fetch(`${SB_URL}/rest/v1/rpc/cz_plans`, { method: "POST", headers: { apikey: SB_KEY, Authorization: `Bearer ${SB_KEY}`, "Content-Type": "application/json" }, body: "{}" });
+  const list = r.ok ? await r.json() : [];
+  plansCache = { at: Date.now(), list: Array.isArray(list) ? list : [] };
+  return plansCache.list;
 }
 const until = d => {
   const t = Date.parse(d?.next_billing_date || "");
@@ -266,7 +274,12 @@ export function billingRoutes(limit) {
       const planSub = d.metadata?.kind === "plan" || owner?.kind === "plan";
       if (planSub && subId && ["subscription.active", "subscription.renewed", "subscription.plan_changed"].includes(ev.type)) {
         const uid = isUid(d.metadata?.uid) ? d.metadata.uid : owner?.uid;
-        if (uid) await rpc("cz_plan_set", { p_uid: uid, p_sub: subId, p_until: until(d), p_cancelled: !!d.cancel_at_next_billing_date });
+        if (uid) {
+          await rpc("cz_plan_set", { p_uid: uid, p_sub: subId, p_until: until(d), p_cancelled: !!d.cancel_at_next_billing_date });
+          const byProduct = d.product_id ? await rpc("cz_plan_by_product", { p_product: d.product_id }).catch(() => null) : null;
+          const pick = byProduct || (PLAN_ID.test(d.metadata?.plan || "") ? d.metadata.plan : null);
+          if (pick) await rpc("cz_plan_pick", { p_uid: uid, p_plan: pick });
+        }
       } else if (planSub && subId && ["subscription.cancelled", "subscription.expired", "subscription.failed", "subscription.on_hold"].includes(ev.type)) {
         const uid = isUid(d.metadata?.uid) ? d.metadata.uid : owner?.uid;
         // Cancelled keeps access until the paid month ends; the others stop now.
@@ -287,7 +300,12 @@ export function billingRoutes(limit) {
         if (uid && /^[0-9a-f-]{36}$/i.test(uid) && paid > 0 && currency === "USD") {
           if (planSub) {
             const me = await rpc("cz_me", { p_uid: uid });
-            await rpc("cz_topup", { p_uid: uid, p_paid_cents: paid, p_payment_id: String(d.payment_id), p_bonus_pct: me.plan_bonus_pct || 0, p_note: "Membership" });
+            const pid = PLAN_ID.test(d.metadata?.plan || "") ? d.metadata.plan : me.plan_id || "starter";
+            const plan = await rpc("cz_plan_get", { p_id: pid });
+            if (plan) {
+              if (pid !== me.plan_id) await rpc("cz_plan_pick", { p_uid: uid, p_plan: pid });
+              await rpc("cz_grant", { p_uid: uid, p_micro: Number(plan.credits) * 1000, p_ref: String(d.payment_id), p_note: `${plan.name} membership` });
+            } else await rpc("cz_topup", { p_uid: uid, p_paid_cents: paid, p_payment_id: String(d.payment_id), p_bonus_pct: me.plan_bonus_pct || 0, p_note: "Membership" });
             // A paid month always means an active plan, even if the subscription event comes late.
             await rpc("cz_plan_set", { p_uid: uid, p_sub: subId, p_until: new Date(Date.now() + 32 * 86400_000).toISOString(), p_cancelled: null }).catch(() => {});
           } else await rpc("cz_topup", { p_uid: uid, p_paid_cents: paid, p_payment_id: String(d.payment_id), p_note: "Paid" });
@@ -321,25 +339,40 @@ export function billingRoutes(limit) {
       res.json({ enabled: true, signedIn: true, balance: me.balance, markup: me.markup, fee: Number(me.fee) || 0, isAdmin: isAdmin(user), payments: !!DODO_KEY,
         autoOn: !!me.auto_on, autoAmount: (me.auto_amount_cents || 1000) / 100,
         plan: { active: !!me.plan_active, until: me.plan_until, cancelled: !!me.plan_cancelled, price: (me.plan_price_cents || 2000) / 100,
-          bonus: me.plan_bonus_pct || 0, required: me.plan_required !== false, complimentary: !!me.complimentary } });
+          bonus: me.plan_bonus_pct || 0, required: me.plan_required !== false, complimentary: !!me.complimentary,
+          id: me.plan_id || null, name: me.plan_name || null, credits: me.plan_credits || 0, voices: me.plan_voices || 3 } });
     } catch (e) { console.error(e.message); res.status(502).json({ error: "Couldn't load your balance." }); }
   });
 
   const needsPlan = async uid => { const me = await rpc("cz_me", { p_uid: uid }); return me.plan_required !== false && !me.plan_active; };
 
+  r.get("/plans", async (_req, res) => {
+    try { res.json({ plans: await publicPlans() }); } catch { res.json({ plans: [] }); }
+  });
   r.post("/plan", limit(10, 60_000), async (req, res) => {
     const user = await userOf(req);
-    if (!user) return res.status(401).json({ error: "Please sign in first." });
+    if (!user) return res.status(401).json({ error: "Please sign in first.", code: "signin" });
     if (!DODO_KEY) return res.status(503).json({ error: "Payments aren't switched on yet." });
+    const pid = String(req.body?.plan || "starter");
     try {
+      const plan = PLAN_ID.test(pid) ? await rpc("cz_plan_get", { p_id: pid }) : null;
+      if (!plan || !plan.active) return res.status(400).json({ error: "Choose a plan." });
       const me = await rpc("cz_me", { p_uid: user.id });
-      if (me.plan_active && !me.plan_cancelled) return res.status(400).json({ error: "You're already a member." });
-      const product = await planProduct(me.plan_price_cents || 2000);
+      if (me.complimentary) return res.status(400).json({ error: "Your account already has a free-for-life plan." });
+      const product = await planProduct(plan);
+      // Already a member: switch plans. The new plan is charged now and its credits are added.
+      if (me.plan_active && me.plan_sub) {
+        if (me.plan_id === pid) return res.status(400).json({ error: `You're already on ${plan.name}.` });
+        await rpc("cz_plan_pick", { p_uid: user.id, p_plan: pid });
+        await dodo(`/subscriptions/${encodeURIComponent(me.plan_sub)}/change-plan`, { product_id: product, quantity: 1, proration_billing_mode: "full_immediately" });
+        return res.json({ ok: true, changed: true });
+      }
       const out = await dodo("/checkouts", {
         product_cart: [{ product_id: product, quantity: 1 }],
         customer: { email: user.email },
-        metadata: { uid: user.id, kind: "plan" },
-        return_url: returnUrl(req),
+        metadata: { uid: user.id, kind: "plan", plan: pid },
+        subscription_data: { metadata: { uid: user.id, kind: "plan", plan: pid } },
+        return_url: `${PUBLIC_URL}/?topup=done`,
       });
       if (!out.checkout_url) throw new Error("no checkout_url");
       res.json({ url: out.checkout_url });
@@ -444,6 +477,21 @@ export function billingRoutes(limit) {
     if (!Number.isInteger(pct) || pct < 0 || pct > 90 || (ends && isNaN(ends))) return res.status(400).json({ error: "Check the offer." });
     try { await rpc("cz_admin_offer", { p_pct: pct, p_label: label, p_ends: ends ? ends.toISOString() : null }); offerCache.at = 0; res.json({ ok: true }); }
     catch (e) { console.error(e.message); res.status(502).json({ error: "Couldn't save." }); }
+  });
+  r.get("/admin/plans", admin, async (_req, res) => {
+    try { res.json({ plans: await rpc("cz_admin_plans", {}) }); } catch (e) { console.error(e.message); res.status(502).json({ error: "Couldn't load plans." }); }
+  });
+  r.post("/admin/plans", limit(30, 60_000), admin, async (req, res) => {
+    const b = req.body || {};
+    const id = String(b.id || "").toLowerCase(), name = String(b.name || "").trim().slice(0, 30);
+    const price = Number(b.price), credits = Math.round(Number(b.credits)), voices = Math.round(Number(b.voices) || 3);
+    const features = (Array.isArray(b.features) ? b.features : []).map(f => String(f).trim().slice(0, 80)).filter(Boolean).slice(0, 8);
+    if (!PLAN_ID.test(id) || !name || !(price >= 1 && price <= 10000) || !(credits >= 1000 && credits <= 100_000_000) || voices < 0 || voices > 100) return res.status(400).json({ error: "Check the plan." });
+    try {
+      await rpc("cz_admin_plan_save", { p_id: id, p_name: name, p_tagline: String(b.tagline || "").slice(0, 60), p_price_cents: Math.round(price * 100), p_credits: credits,
+        p_voices: voices, p_features: features, p_highlight: !!b.highlight, p_sort: Math.round(Number(b.sort) || 0), p_active: b.active !== false });
+      plansCache.at = 0; res.json({ ok: true });
+    } catch (e) { console.error(e.message); res.status(502).json({ error: "Couldn't save." }); }
   });
   r.post("/admin/plan", limit(30, 60_000), admin, async (req, res) => {
     const price = Number(req.body?.price), bonus = Number(req.body?.bonus), required = req.body?.required !== false;
