@@ -27,7 +27,7 @@ export function HeroVideo() {
       {play
         ? <video src={`${MEDIA}/how-it-works.mp4`} poster={`${MEDIA}/how-it-works.jpg`} controls autoPlay playsInline />
         : <button className="hv-poster" onClick={() => setPlay(true)} aria-label="Play the one-minute how-to video">
-            <img src={`${MEDIA}/how-it-works.jpg`} alt="Sketcheaze turning a house photo into a measured plan and a 3D model" />
+            <img src={`${MEDIA}/how-it-works.jpg`} alt="A contemporary Kerala villa at dusk" />
             <span className="hv-play"><svg width="22" height="22" viewBox="0 0 24 24"><path d="M8 5v14l11-7z" fill="currentColor" /></svg></span>
             <span className="hv-cap">Watch how it works · 1 min</span>
           </button>}
@@ -68,19 +68,21 @@ export function HowItWorks() {
   )
 }
 
+const GALLERY: [string, string][] = [
+  ['villa-exterior', 'Exterior at dusk'],
+  ['villa-side', 'Side view and garden'],
+  ['villa-living', 'Double-height living and courtyard'],
+  ['villa-kitchen', 'Kitchen and dining'],
+  ['villa-bedroom', 'Master bedroom'],
+]
 export function Showcase() {
   return (
     <section className="showcase" id="examples">
-      <div className="sec-head"><span className="eyebrow">Real output, not a mock-up</span><h2>One phone photo in. A measured, walkable 3D out.</h2><p>This villa was built by Sketcheaze from the single photo on the left, then checked against it automatically. Nothing was modelled by hand.</p></div>
-      <div className="pair">
-        <figure><img src={`${MEDIA}/example-photo.jpg`} alt="Photo of a two-storey Kerala-style villa" loading="lazy" /><figcaption>The photo that was uploaded</figcaption></figure>
-        <span className="arrow" aria-hidden>→</span>
-        <figure><img src={`${MEDIA}/example-3d.jpg`} alt="The 3D model Sketcheaze built from that photo" loading="lazy" /><figcaption>The 3D Sketcheaze built · about 3½ minutes</figcaption></figure>
-      </div>
-      <div className="pair trio">
-        <figure><img src={`${MEDIA}/example-plan.jpg`} alt="Measured ground floor plan with dimensions" loading="lazy" /><figcaption>Measured plan with dimension chains</figcaption></figure>
-        <figure><img src={`${MEDIA}/example-stair.jpg`} alt="U-shaped staircase with landing and railing" loading="lazy" /><figcaption>Real stairs: risers, landing, railing</figcaption></figure>
-        <figure><img src={`${MEDIA}/example-night.jpg`} alt="The same villa at night with lights on" loading="lazy" /><figcaption>Day, golden hour and night</figcaption></figure>
+      <div className="sec-head"><span className="eyebrow">Present like a studio</span><h2>From a measured model to views your clients fall in love with</h2><p>Plan it, walk it, then show every room in the light and materials you chose. Shown here: The Rain Courtyard Villa, a contemporary Kerala home designed by Liveeze.</p></div>
+      <div className="gallery">
+        {GALLERY.map(([name, label], i) => (
+          <figure key={name} className={i < 2 ? 'wide' : ''}><img src={`${MEDIA}/${name}.jpg`} alt={label} loading="lazy" /><figcaption>{label}</figcaption></figure>
+        ))}
       </div>
     </section>
   )

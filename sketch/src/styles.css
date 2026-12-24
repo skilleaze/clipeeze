@@ -465,3 +465,12 @@ a.ghost { text-decoration: none; display: inline-flex; align-items: center; }
 }
 .foot a { color: var(--ink2); }
 a.primary { text-decoration: none; display: inline-flex; align-items: center; justify-content: center; }
+
+.gallery { display: grid; grid-template-columns: repeat(6, 1fr); gap: 14px; }
+.gallery figure { grid-column: span 2; margin: 0; position: relative; border-radius: 18px; overflow: hidden; box-shadow: var(--glass-edge), var(--shadow); background: var(--stone); }
+.gallery figure.wide { grid-column: span 3; }
+.gallery img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; transition: transform .6s; }
+.gallery figure.wide img { aspect-ratio: 16 / 10; }
+.gallery figure:hover img { transform: scale(1.03); }
+.gallery figcaption { position: absolute; left: 12px; bottom: 12px; padding: 6px 12px; border-radius: 999px; font-size: 13px; font-weight: 600; color: #fff; background: rgba(11,23,48,.55); backdrop-filter: blur(10px); }
+@media (max-width: 700px) { .gallery { grid-template-columns: 1fr 1fr; } .gallery figure, .gallery figure.wide { grid-column: span 2; } .gallery figure:nth-child(n+3) { grid-column: span 1; } .gallery figure:last-child { grid-column: span 2; } }
