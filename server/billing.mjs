@@ -64,6 +64,7 @@ const returnUrl = req => {
 // Sketcheaze charges at least 2.4x the provider cost (140% markup), so even with the largest plan bonus
 // (20% extra credits) at least half of what the customer pays is margin.
 export const SKETCH_MIN_MARKUP = 140;
+export const SKETCH_TRIAL_DAYS = 3;
 export const fromSketch = req => /sketch\.liveeze\.com|sketcheaze\.com|\/sketch\//.test(`${req.get("origin") || ""} ${req.get("referer") || ""}`) || req.body?.from === "sketch";
 // Checkout shows every payment method switched on in the Dodo dashboard (cards, Google Pay, Apple Pay, UPI and more).
 export const billingOn = !!(SB_URL && SB_KEY && SECRET);
@@ -294,6 +295,8 @@ export function billingRoutes(limit) {
         const uid = isUid(d.metadata?.uid) ? d.metadata.uid : owner?.uid;
         if (uid) {
           await rpc("cz_plan_set", { p_uid: uid, p_sub: subId, p_until: until(d), p_cancelled: !!d.cancel_at_next_billing_date });
+          // A Sketcheaze trial started: the account can't get another one.
+          if (d.metadata?.trial === "1") await rpc("cz_sketch_trial_offer", { p_uid: uid, p_take: true }).catch(() => {});
           const byProduct = d.product_id ? await rpc("cz_plan_by_product", { p_product: d.product_id }).catch(() => null) : null;
           const pick = byProduct || (PLAN_ID.test(d.metadata?.plan || "") ? d.metadata.plan : null);
           if (pick) await rpc("cz_plan_pick", { p_uid: uid, p_plan: pick });
@@ -392,11 +395,15 @@ export function billingRoutes(limit) {
         await dodo(`/subscriptions/${encodeURIComponent(me.plan_sub)}/change-plan`, { product_id: product, quantity: 1, proration_billing_mode: "full_immediately" });
         return res.json({ ok: true, changed: true });
       }
+      // Sketcheaze plans start with a 3-day free trial (card required, charged on day 4 unless cancelled),
+      // once per account.
+      const trial = pid.startsWith("sketch-") && await rpc("cz_sketch_trial_offer", { p_uid: user.id, p_take: false }).catch(() => false);
+      const meta = { app: "clipeazy", uid: user.id, kind: "plan", plan: pid, ...(trial ? { trial: "1" } : {}) };
       const out = await dodo("/checkouts", {
         product_cart: [{ product_id: product, quantity: 1 }],
         customer: { email: user.email },
-        metadata: { app: "clipeazy", uid: user.id, kind: "plan", plan: pid },
-        subscription_data: { metadata: { app: "clipeazy", uid: user.id, kind: "plan", plan: pid } },
+        metadata: meta,
+        subscription_data: { metadata: meta, ...(trial ? { trial_period_days: SKETCH_TRIAL_DAYS } : {}) },
         return_url: returnUrl(req),
       });
       if (!out.checkout_url) throw new Error("no checkout_url");

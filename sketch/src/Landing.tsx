@@ -122,7 +122,7 @@ export function Audience() {
 }
 
 /** Plan cards. Used on the page and in the plans popup. */
-export function PlanCards({ plans, me, busy, onPick }: { plans: Plan[]; me: Me | null; busy: boolean; onPick: (id: string) => void }) {
+export function PlanCards({ plans, me, busy, onPick, trial = true }: { plans: Plan[]; me: Me | null; busy: boolean; onPick: (id: string) => void; trial?: boolean }) {
   const current = me?.plan?.active ? me.plan.id : null
   if (!plans.length) return <p className="fine">Plans are loading…</p>
   return (
@@ -135,7 +135,7 @@ export function PlanCards({ plans, me, busy, onPick }: { plans: Plan[]; me: Me |
           <p className="price"><span>${(p.price_cents / 100).toFixed(0)}</span><small>/ month</small></p>
           <ul>{p.features.map(f => <li key={f}>{f}</li>)}</ul>
           <button className={p.highlight ? 'primary' : 'ghost'} disabled={busy || current === p.id || !!me?.plan?.complimentary} onClick={() => onPick(p.id)}>
-            {me?.plan?.complimentary ? 'Included free' : current === p.id ? 'Your plan' : current ? `Switch to ${p.name}` : `Start ${p.name}`}
+            {me?.plan?.complimentary ? 'Included free' : current === p.id ? 'Your plan' : current ? `Switch to ${p.name}` : trial ? 'Start 3-day free trial' : `Start ${p.name}`}
           </button>
         </div>
       ))}
@@ -143,12 +143,12 @@ export function PlanCards({ plans, me, busy, onPick }: { plans: Plan[]; me: Me |
   )
 }
 
-export function Pricing({ plans, me, busy, onPick }: { plans: Plan[]; me: Me | null; busy: boolean; onPick: (id: string) => void }) {
+export function Pricing({ plans, me, busy, onPick, trial = true }: { plans: Plan[]; me: Me | null; busy: boolean; onPick: (id: string) => void; trial?: boolean }) {
   return (
     <section className="pricing" id="pricing">
-      <div className="sec-head"><span className="eyebrow">Pricing</span><h2>Start free. Pay only when you're ready to present.</h2>
-        <p><b>Free trial, no card:</b> 1 full project and 5 changes, with 2D plans, 3D, walk-through and downloads. Pick a plan for more projects, photoreal renders and films.</p></div>
-      <PlanCards plans={plans} me={me} busy={busy} onPick={onPick} />
+      <div className="sec-head"><span className="eyebrow">Pricing</span><h2>Try any plan free for 3 days.</h2>
+        <p><b>3-day free trial:</b> pick a plan and add your card to start. During the trial you get 1 full project and 5 changes, with 2D plans, 3D, walk-through and downloads. Your plan starts on day 4 unless you cancel, with its monthly credits for more projects, photoreal renders and films.</p></div>
+      <PlanCards plans={plans} me={me} busy={busy} onPick={onPick} trial={trial} />
       <div className="credit-guide">
         <b>What credits buy (roughly)</b>
         <span>New project from a sketch or photo, with the accuracy check <i>≈ 2,200</i></span>
@@ -167,7 +167,7 @@ const FAQ: [string, string][] = [
   ['How accurate is it?', 'Sketcheaze reads the dimensions written on your drawing; when there are none, it scales from doors, stairs and standard room sizes, and tells you what it assumed. It then checks its own plan and 3D against your original. Treat the result as concept and design-development drawings, and have an engineer check them before construction.'],
   ['What can I upload?', 'Hand sketches, PDF plans (several pages are fine), elevations, renders and photos of existing houses, as JPG, PNG, WEBP or PDF.'],
   ['Can I open the model in my own software?', 'Yes. Download PDF drawing sheets, DXF for AutoCAD, DAE for SketchUp, GLB for Blender, Rhino, Unreal and Twinmotion, and IFC for Revit and ArchiCAD.'],
-  ['What happens after the free trial?', 'Your trial project stays in your account. To create more projects, make more changes, or produce renders and films, pick a plan. Viewing and downloading stay free.'],
+  ['How does the free trial work?', 'Pick a plan and add your card to start a 3-day free trial: 1 full project and 5 changes, with 2D plans, 3D, walk-through and downloads. You are not charged during the trial. On day 4 your plan starts and its credits are added. Cancel before then from the credits menu and you pay nothing.'],
   ['How do I pay, and can I cancel?', 'Checkout is handled by Dodo Payments: card, Google Pay or Apple Pay. Cancel from the credits menu any time; your plan runs to the end of the month you paid for.'],
   ['Who owns the designs?', 'You do. Your uploads and models are saved privately to your account, and you can delete a project from every device at any time.'],
 ]
@@ -184,8 +184,8 @@ export function FinalCta({ onStart }: { onStart: () => void }) {
   return (
     <section className="final">
       <h2>Your next client meeting could start in 3D.</h2>
-      <p>Upload a sketch or a photo now. The first project is free.</p>
-      <button className="primary lg" onClick={onStart}>Start free, no card needed</button>
+      <p>Upload a sketch or a photo and see it in 3D today. Try any plan free for 3 days.</p>
+      <button className="primary lg" onClick={onStart}>Start your 3-day free trial</button>
     </section>
   )
 }

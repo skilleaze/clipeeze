@@ -336,9 +336,7 @@ export function sketchRoutes(limit) {
       if (!user.partner) {
         const t = await rpc("cz_sketch_trial", { p_uid: user.id, p_kind: kind }).catch(e => { console.error("sketch trial:", e.message); return { plan: false, trial: false }; });
         if (t.trial) { trialKind = kind; trialUser = user.id; }
-        else if (!t.plan) return res.status(403).json({ code: "plan", error: kind === "edit"
-          ? "You've used your 5 free changes. Pick a plan to keep designing."
-          : "Your free project is used. Pick a plan to create more projects." });
+        else if (!t.plan) return res.status(403).json({ code: "plan", error: "Start your 3-day free trial to draw with Sketcheaze. Pick a plan; you won't be charged until the trial ends." });
       }
       if (!trialKind) {
         const inputGuess = 4000 + Math.ceil(current.length / 3) + images.length * 1800;

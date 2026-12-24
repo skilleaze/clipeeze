@@ -23,7 +23,7 @@ export default function App() {
   const [open, setOpen] = useState<{ project: Project; start?: Start } | null>(null)
   const [creditsOpen, setCreditsOpen] = useState(false)
   const [plans, setPlans] = useState<Plan[]>([])
-  const [trial, setTrial] = useState<{ projects_left: number; edits_left: number } | null>(null)
+  const [trial, setTrial] = useState<{ projects_left: number; edits_left: number; trial_available?: boolean } | null>(null)
   const [paying, setPaying] = useState(false)
   const [toast, setToast] = useState('')
   const [synced, setSynced] = useState<boolean | null>(null)
@@ -88,7 +88,7 @@ export default function App() {
         ? <Editor key={open.project.id} initial={open.project} start={open.start} onSaved={() => setProjects(listProjects())}
             onNeed={() => { setCreditsOpen(true); refreshMe() }}
             onCharged={refreshMe} />
-        : <Home plans={plans} me={me} paying={paying} onPick={pickPlan} projects={projects} signedIn={!!user} canSignIn={signInReady()} synced={synced} onSignIn={() => signIn().catch(e => setToast(e.message))} onCreate={create} onSample={sample}
+        : <Home plans={plans} me={me} paying={paying} onPick={pickPlan} trialOffer={trial?.trial_available !== false} projects={projects} signedIn={!!user} canSignIn={signInReady()} synced={synced} onSignIn={() => signIn().catch(e => setToast(e.message))} onCreate={create} onSample={sample}
             onOpen={id => { const p = loadProject(id); if (p) openProject(p); else setToast("This project couldn't be opened.") }}
             onDelete={id => { if (confirm(user ? 'Delete this project from your account and every device? This cannot be undone.' : 'Delete this project from this browser? This cannot be undone.')) { deleteProject(id); setProjects(listProjects()) } }}
             onError={setToast} />}
@@ -98,8 +98,8 @@ export default function App() {
   )
 }
 
-function Home({ plans, me, paying, onPick, projects, signedIn, canSignIn, synced, onSignIn, onCreate, onSample, onOpen, onDelete, onError }: {
-  plans: Plan[]; me: Me | null; paying: boolean; onPick: (id: string) => void
+function Home({ plans, me, paying, onPick, trialOffer, projects, signedIn, canSignIn, synced, onSignIn, onCreate, onSample, onOpen, onDelete, onError }: {
+  plans: Plan[]; me: Me | null; paying: boolean; onPick: (id: string) => void; trialOffer: boolean
   projects: ProjectMeta[]; signedIn: boolean; canSignIn: boolean; synced: boolean | null; onSignIn: () => void; onCreate: (s?: Start, name?: string) => void; onSample: () => void; onOpen: (id: string) => void; onDelete: (id: string) => void; onError: (m: string) => void
 }) {
   const [text, setText] = useState('')
@@ -120,14 +120,14 @@ function Home({ plans, me, paying, onPick, projects, signedIn, canSignIn, synced
       </div>}
       <section className="hero">
         <div className="hero-copy">
-          <span className="eyebrow">✦ For architects, engineers and home owners</span>
+          <span className="eyebrow">✦ The AI alternative to SketchUp</span>
           <h1>Turn any sketch, plan or photo into a <em>measured 3D model</em> in minutes.</h1>
-          <p>Upload what you already have. Sketcheaze draws the measured plan, builds a realistic 3D you can walk through, and changes anything you ask, in plain words. Present it to clients the same day and open it in AutoCAD, SketchUp or Revit.</p>
+          <p>Built for architects, interior designers and home owners. Upload what you already have: Sketcheaze draws the measured plan, builds a realistic 3D you can walk through, and changes anything you ask, in plain words. Present it to clients the same day and open it in AutoCAD, SketchUp or Revit.</p>
           <div className="hero-cta">
-            <button className="primary lg" onClick={() => { document.getElementById('try')?.scrollIntoView({ behavior: 'smooth' }); setTimeout(() => input.current?.click(), 500) }}>Upload a sketch, it's free</button>
-            <a className="ghost lg" href="#pricing">See plans</a>
+            <a className="primary lg" href="#pricing">Start your 3-day free trial</a>
+            <button className="ghost lg" onClick={() => { document.getElementById('try')?.scrollIntoView({ behavior: 'smooth' }); setTimeout(() => input.current?.click(), 500) }}>Upload a sketch</button>
           </div>
-          <p className="trust">✓ First project free, no card &nbsp; ✓ Plans from $19 a month &nbsp; ✓ Cancel any time</p>
+          <p className="trust">✓ 3-day free trial &nbsp; ✓ Plans from $19 a month &nbsp; ✓ Cancel any time</p>
         </div>
         <HeroVideo />
       </section>
@@ -170,15 +170,15 @@ function Home({ plans, me, paying, onPick, projects, signedIn, canSignIn, synced
       <Showcase />
       <Features />
       <Audience />
-      <Pricing plans={plans} me={me} busy={paying} onPick={onPick} />
+      <Pricing plans={plans} me={me} busy={paying} onPick={onPick} trial={trialOffer} />
       <Faq />
-      <FinalCta onStart={() => { document.getElementById('try')?.scrollIntoView({ behavior: 'smooth' }); setTimeout(() => input.current?.click(), 500) }} />
+      <FinalCta onStart={() => document.getElementById('pricing')?.scrollIntoView({ behavior: 'smooth' })} />
       <footer className="foot"><span>© {new Date().getFullYear()} Sketcheaze · Skilleaze Global LLP · <a href="./terms.html">Terms</a> · <a href="./refunds.html">Refunds</a> · <a href="./privacy.html">Privacy</a> · <a href="mailto:skilleaze.com@gmail.com">Contact</a></span><span>Concept and design-development drawings. Have an engineer check them before construction.</span></footer>
     </main>
   )
 }
 
-function CreditsModal({ me, plans, trial, paying, onPick, onClose, onError, signedIn }: { me: Me | null; plans: Plan[]; trial: { projects_left: number; edits_left: number } | null; paying: boolean; onPick: (id: string) => void; onClose: () => void; onError: (m: string) => void; signedIn: boolean }) {
+function CreditsModal({ me, plans, trial, paying, onPick, onClose, onError, signedIn }: { me: Me | null; plans: Plan[]; trial: { projects_left: number; edits_left: number; trial_available?: boolean } | null; paying: boolean; onPick: (id: string) => void; onClose: () => void; onError: (m: string) => void; signedIn: boolean }) {
   const [busy, setBusy] = useState(false)
   const go = async (fn: () => Promise<void>) => { setBusy(true); try { await fn() } catch (e) { onError((e as Error).message); setBusy(false) } }
   const member = !!me?.plan?.active
@@ -186,13 +186,14 @@ function CreditsModal({ me, plans, trial, paying, onPick, onClose, onError, sign
     <div className="modal" onClick={onClose}>
       <div className={`sheet${member || me?.plan?.complimentary ? '' : ' wide'}`} onClick={e => e.stopPropagation()}>
         <h3>{member ? 'Your plan and credits' : 'Pick a plan'}</h3>
-        {!signedIn ? <><p>Sign in with Google to start. Your first project is free.</p><button className="primary" onClick={() => go(signIn)}>Sign in with Google</button></>
+        {!signedIn ? <><p>Sign in with Google, then pick a plan to start your 3-day free trial.</p><button className="primary" onClick={() => go(signIn)}>Sign in with Google</button></>
           : <>
             {me?.plan?.complimentary
               ? <><p className="big">Complimentary <small>plan</small></p><p className="fine">Free for life: drawing, edits, renders and videos cost you nothing.</p></>
               : <p className="big">{credits(me?.balance).toLocaleString('en-US')} <small>credits{member && me?.plan?.name ? ` · ${me.plan.name}` : ''}</small></p>}
-            {!member && !me?.plan?.complimentary && trial && <p className="fine">Free trial left: {trial.projects_left} project{trial.projects_left === 1 ? '' : 's'} and {trial.edits_left} change{trial.edits_left === 1 ? '' : 's'}. Renders and videos need a plan.</p>}
-            {!me?.plan?.complimentary && <PlanCards plans={plans} me={me} busy={paying || !me?.payments} onPick={onPick} />}
+            {!member && !me?.plan?.complimentary && <p className="fine">{trial?.trial_available !== false ? 'Try any plan free for 3 days: add your card, get 1 project and 5 changes, and your plan starts on day 4 unless you cancel.' : 'Pick a plan to keep designing.'}</p>}
+            {member && !me?.plan?.complimentary && trial && (trial.projects_left > 0 || trial.edits_left > 0) && <p className="fine">Free trial left: {trial.projects_left} project{trial.projects_left === 1 ? '' : 's'} and {trial.edits_left} change{trial.edits_left === 1 ? '' : 's'}. Renders and videos start when your plan's credits arrive.</p>}
+            {!me?.plan?.complimentary && <PlanCards plans={plans} me={me} busy={paying || !me?.payments} onPick={onPick} trial={trial?.trial_available !== false} />}
             {member && <><p className="fine">Need more this month? Add credits:</p><div className="amounts">{[10, 25, 50, 100].map(a => <button key={a} className="ghost" disabled={busy || !me?.payments} onClick={() => go(() => buyCredits(a))}>${a}</button>)}</div></>}
             {!me?.payments && <p className="fine">Payments are not switched on yet.</p>}
             <p className="fine">Card, Google Pay or Apple Pay. One balance for Sketcheaze and Clipeazy. Viewing, walking and downloads are always free.</p>
