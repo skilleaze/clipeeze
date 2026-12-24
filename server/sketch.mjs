@@ -4,7 +4,7 @@
 import express from "express";
 import { jsonrepair } from "jsonrepair";
 import { randomUUID } from "node:crypto";
-import { billingOn, platform, charge, settle, refund, claudeCostUSD, claudeHoldUSD, userOf, withAnthropicBackup } from "./billing.mjs";
+import { billingOn, platform, charge, settle, refund, rpc, claudeCostUSD, claudeHoldUSD, userOf, withAnthropicBackup, SKETCH_MIN_MARKUP } from "./billing.mjs";
 
 const MODELS = {
   create: process.env.SKETCH_MODEL_CREATE || "claude-opus-5-5",
@@ -295,6 +295,11 @@ export function sketchRoutes(limit) {
   const r = express.Router();
 
   r.get("/info", (_req, res) => res.json({ ok: true, billing: billingOn, models: MODELS }));
+  r.get("/trial", limit(120, 60_000), async (req, res) => {
+    const user = billingOn ? await userOf(req) : null;
+    if (!user || user.partner) return res.json({ projects_left: 0, edits_left: 0 });
+    try { res.json(await rpc("cz_sketch_status", { p_uid: user.id })); } catch { res.json({ projects_left: 0, edits_left: 0 }); }
+  });
 
   r.post("/ai", limit(20, 60_000), express.json({ limit: "40mb" }), async (req, res) => {
     const key = keyOf(req);
@@ -322,16 +327,29 @@ export function sketchRoutes(limit) {
       ? `Create the building model.${prompt ? ` The user says: ${prompt}` : " Convert the sketch into a proper measured plan."}`
       : `Apply this change to the current model: ${prompt || "Use the reference images to restyle the design."}` });
 
-    let paid = null;
+    let paid = null, trialKind = null, trialUser = null;
     if (billingOn) {
-      const inputGuess = 4000 + Math.ceil(current.length / 3) + images.length * 1800;
-      paid = await charge(req, res, claudeHoldUSD(model, mode === "create" ? 30000 : 16000, inputGuess), `Sketcheaze ${mode}: ${(prompt || "sketch").slice(0, 80)}`);
-      if (!paid) return;
+      // Free trial (no plan yet): 1 project, its automatic check, and 5 changes. After that a plan is needed.
+      const kind = check ? "check" : mode;
+      const user = await userOf(req);
+      if (!user) return res.status(401).json({ error: "Please sign in with Google to start.", code: "signin" });
+      if (!user.partner) {
+        const t = await rpc("cz_sketch_trial", { p_uid: user.id, p_kind: kind }).catch(e => { console.error("sketch trial:", e.message); return { plan: false, trial: false }; });
+        if (t.trial) { trialKind = kind; trialUser = user.id; }
+        else if (!t.plan) return res.status(403).json({ code: "plan", error: kind === "edit"
+          ? "You've used your 5 free changes. Pick a plan to keep designing."
+          : "Your free project is used. Pick a plan to create more projects." });
+      }
+      if (!trialKind) {
+        const inputGuess = 4000 + Math.ceil(current.length / 3) + images.length * 1800;
+        paid = await charge(req, res, claudeHoldUSD(model, mode === "create" ? 30000 : 16000, inputGuess), `Sketcheaze ${kind}: ${(prompt || "sketch").slice(0, 80)}`, { minMarkup: SKETCH_MIN_MARKUP });
+        if (!paid) return;
+      }
     }
     const id = randomUUID();
     const job = { status: "processing", at: Date.now(), owner: paid?.user?.id || null };
     jobs.set(id, job);
-    res.json({ id, charged: paid?.price ?? null });
+    res.json({ id, charged: paid?.price ?? null, trial: !!trialKind });
     let usage = null;
     try {
       const add = u => { usage = { input_tokens: (usage?.input_tokens || 0) + (u.input_tokens || 0), output_tokens: (usage?.output_tokens || 0) + (u.output_tokens || 0) }; };
@@ -375,6 +393,7 @@ export function sketchRoutes(limit) {
       Object.assign(job, { status: "success", result: { building: out.building, summary: String(out.summary || "").slice(0, 600), assumptions: (Array.isArray(out.assumptions) ? out.assumptions : []).slice(0, 8).map(s => String(s).slice(0, 300)) } });
     } catch (e) {
       if (paid) await refund(paid.ledger);
+      if (trialKind) await rpc("cz_sketch_trial_undo", { p_uid: trialUser, p_kind: trialKind }).catch(() => {});
       console.error("sketch ai:", e.message);
       Object.assign(job, { status: "error", error: billingOn && [401, 402].includes(e.status) ? "Drawing is temporarily unavailable. You were not charged." : `${e.message}${billingOn ? " You were not charged." : ""}` });
     }

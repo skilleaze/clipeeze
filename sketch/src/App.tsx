@@ -1,8 +1,9 @@
 import { fileToPdf } from './upload'
 import { useEffect, useRef, useState } from 'react'
 import type { User } from '@supabase/supabase-js'
-import type { Me } from './api'
-import { buyCredits, credits, currentUser, fileToImage, getMe, loadConfig, onAuth, signIn, signInReady, signOut, startMembership } from './api'
+import type { Me, Plan } from './api'
+import { buyCredits, credits, currentUser, fileToImage, getMe, getPlans, getTrial, loadConfig, onAuth, signIn, signInReady, signOut, startPlan } from './api'
+import { Audience, Faq, Features, FinalCta, HeroVideo, HowItWorks, PlanCards, Pricing, ProofBar, Showcase } from './Landing'
 import type { Project, ProjectMeta } from './store'
 import { deleteProject, listProjects, loadProject, newId, saveProject } from './store'
 import { SAMPLE_VILLA } from './sample'
@@ -21,6 +22,9 @@ export default function App() {
   const [projects, setProjects] = useState<ProjectMeta[]>(listProjects())
   const [open, setOpen] = useState<{ project: Project; start?: Start } | null>(null)
   const [creditsOpen, setCreditsOpen] = useState(false)
+  const [plans, setPlans] = useState<Plan[]>([])
+  const [trial, setTrial] = useState<{ projects_left: number; edits_left: number } | null>(null)
+  const [paying, setPaying] = useState(false)
   const [toast, setToast] = useState('')
   const [synced, setSynced] = useState<boolean | null>(null)
   const syncing = useRef('')
@@ -34,7 +38,16 @@ export default function App() {
     })
   }, [user])
 
-  const refreshMe = () => getMe().then(setMe).catch(() => {})
+  const refreshMe = () => { getMe().then(setMe).catch(() => {}); getTrial().then(setTrial) }
+  // Pick a plan: sign in first if needed (the choice is remembered across the Google round trip).
+  const pickPlan = async (id: string) => {
+    if (!user) { sessionStorage.setItem('sk-plan', id); return signIn().catch(e => setToast(e.message)) }
+    setPaying(true)
+    try { const out = await startPlan(id); if (out.changed) { setToast('Plan changed. Your new credits will appear in a moment.'); refreshMe(); setPaying(false) } }
+    catch (e) { setToast((e as Error).message); setPaying(false) }
+  }
+  useEffect(() => { getPlans().then(setPlans) }, [])
+  useEffect(() => { const want = sessionStorage.getItem('sk-plan'); if (user && want) { sessionStorage.removeItem('sk-plan'); pickPlan(want) } }, [user])
   useEffect(() => {
     loadConfig().then(async c => {
       setBilling(c.billing)
@@ -59,6 +72,7 @@ export default function App() {
   const header = (
     <header className="top">
       <button className="link" onClick={() => { setOpen(null); setProjects(listProjects()) }}><Logo /></button>
+      {!open && <nav className="nav wide-only"><a href="#how">How it works</a><a href="#examples">Examples</a><a href="#pricing">Pricing</a><a href="#faq">FAQ</a></nav>}
       <div className="grow" />
       {billing && user && me?.signedIn && <button className="pill credits" onClick={() => setCreditsOpen(true)} title="Credits are shared with your Clipeazy account">{me.plan?.complimentary ? <>Complimentary<span className="wide-only"> plan</span></> : <>{credits(me.balance).toLocaleString('en-US')}<span className="wide-only"> credits</span></>}</button>}
       {signInReady() && (user
@@ -74,17 +88,18 @@ export default function App() {
         ? <Editor key={open.project.id} initial={open.project} start={open.start} onSaved={() => setProjects(listProjects())}
             onNeed={() => { setCreditsOpen(true); refreshMe() }}
             onCharged={refreshMe} />
-        : <Home projects={projects} signedIn={!!user} canSignIn={signInReady()} synced={synced} onSignIn={() => signIn().catch(e => setToast(e.message))} onCreate={create} onSample={sample}
+        : <Home plans={plans} me={me} paying={paying} onPick={pickPlan} projects={projects} signedIn={!!user} canSignIn={signInReady()} synced={synced} onSignIn={() => signIn().catch(e => setToast(e.message))} onCreate={create} onSample={sample}
             onOpen={id => { const p = loadProject(id); if (p) openProject(p); else setToast("This project couldn't be opened.") }}
             onDelete={id => { if (confirm(user ? 'Delete this project from your account and every device? This cannot be undone.' : 'Delete this project from this browser? This cannot be undone.')) { deleteProject(id); setProjects(listProjects()) } }}
             onError={setToast} />}
-      {creditsOpen && <CreditsModal me={me} onClose={() => setCreditsOpen(false)} onError={setToast} signedIn={!!user} />}
+      {creditsOpen && <CreditsModal me={me} plans={plans} trial={trial} paying={paying} onPick={pickPlan} onClose={() => setCreditsOpen(false)} onError={setToast} signedIn={!!user} />}
       {toast && <div className="toast" onClick={() => setToast('')}>{toast}</div>}
     </div>
   )
 }
 
-function Home({ projects, signedIn, canSignIn, synced, onSignIn, onCreate, onSample, onOpen, onDelete, onError }: {
+function Home({ plans, me, paying, onPick, projects, signedIn, canSignIn, synced, onSignIn, onCreate, onSample, onOpen, onDelete, onError }: {
+  plans: Plan[]; me: Me | null; paying: boolean; onPick: (id: string) => void
   projects: ProjectMeta[]; signedIn: boolean; canSignIn: boolean; synced: boolean | null; onSignIn: () => void; onCreate: (s?: Start, name?: string) => void; onSample: () => void; onOpen: (id: string) => void; onDelete: (id: string) => void; onError: (m: string) => void
 }) {
   const [text, setText] = useState('')
@@ -106,9 +121,18 @@ function Home({ projects, signedIn, canSignIn, synced, onSignIn, onCreate, onSam
       <section className="hero">
         <div className="hero-copy">
           <span className="eyebrow">✦ For architects, engineers and home owners</span>
-          <h1>From a rough sketch to a measured plan and a <em>3D model</em> you can walk through.</h1>
-          <p>Upload a hand sketch, a PDF plan or a photo of a house. Sketcheaze draws a proper measured plan, builds a realistic 3D model with real materials, and lets you change anything just by asking. Download for AutoCAD and SketchUp.</p>
+          <h1>Turn any sketch, plan or photo into a <em>measured 3D model</em> in minutes.</h1>
+          <p>Upload what you already have. Sketcheaze draws the measured plan, builds a realistic 3D you can walk through, and changes anything you ask, in plain words. Present it to clients the same day and open it in AutoCAD, SketchUp or Revit.</p>
+          <div className="hero-cta">
+            <button className="primary lg" onClick={() => { document.getElementById('try')?.scrollIntoView({ behavior: 'smooth' }); setTimeout(() => input.current?.click(), 500) }}>Upload a sketch, it's free</button>
+            <a className="ghost lg" href="#pricing">See plans</a>
+          </div>
+          <p className="trust">✓ First project free, no card &nbsp; ✓ Plans from $19 a month &nbsp; ✓ Cancel any time</p>
         </div>
+        <HeroVideo />
+      </section>
+
+      <section className="try" id="try">
         <div className={drag ? 'drop on' : 'drop'}
           onDragOver={e => { e.preventDefault(); setDrag(true) }} onDragLeave={() => setDrag(false)}
           onDrop={e => { e.preventDefault(); setDrag(false); useFile(e.dataTransfer.files?.[0]) }}>
@@ -126,15 +150,6 @@ function Home({ projects, signedIn, canSignIn, synced, onSignIn, onCreate, onSam
         </div>
       </section>
 
-      <section className="steps">
-        {[['1', 'Sketch to plan', 'Claude reads your sketch and draws a clean plan with walls, doors, windows, room areas and dimension chains.'],
-          ['2', 'Plan to 3D', 'See the building in 3D straight away. Orbit around it or walk through the rooms at eye height.'],
-          ['3', 'Change by asking', '"Make the front all glass", "add a second floor", or upload photos of a style you like.'],
-          ['4', 'Download', 'PDF drawings, DXF for AutoCAD, DAE for SketchUp and GLB for Blender, Rhino or Unreal.']].map(([n, t, d]) => (
-          <div key={n} className="step"><span>{n}</span><b>{t}</b><p>{d}</p></div>
-        ))}
-      </section>
-
       {projects.length > 0 && (
         <section className="projects">
           <h2>Your projects</h2>
@@ -150,29 +165,37 @@ function Home({ projects, signedIn, canSignIn, synced, onSignIn, onCreate, onSam
           <p className="fine">{signedIn ? (synced === false ? 'Could not reach your account just now. Projects are saved in this browser and will sync on your next visit.' : 'Projects are saved to your account and open on any device.') : <>Projects are saved in this browser. {canSignIn && <button className="link" onClick={onSignIn}>Sign in</button>} to keep them in your account and open them on any device.</>}</p>
         </section>
       )}
+      <ProofBar />
+      <HowItWorks />
+      <Showcase />
+      <Features />
+      <Audience />
+      <Pricing plans={plans} me={me} busy={paying} onPick={onPick} />
+      <Faq />
+      <FinalCta onStart={() => { document.getElementById('try')?.scrollIntoView({ behavior: 'smooth' }); setTimeout(() => input.current?.click(), 500) }} />
       <footer className="foot"><span>© {new Date().getFullYear()} Sketcheaze</span><span>Concept and design-development drawings. Have an engineer check them before construction.</span></footer>
     </main>
   )
 }
 
-function CreditsModal({ me, onClose, onError, signedIn }: { me: Me | null; onClose: () => void; onError: (m: string) => void; signedIn: boolean }) {
+function CreditsModal({ me, plans, trial, paying, onPick, onClose, onError, signedIn }: { me: Me | null; plans: Plan[]; trial: { projects_left: number; edits_left: number } | null; paying: boolean; onPick: (id: string) => void; onClose: () => void; onError: (m: string) => void; signedIn: boolean }) {
   const [busy, setBusy] = useState(false)
   const go = async (fn: () => Promise<void>) => { setBusy(true); try { await fn() } catch (e) { onError((e as Error).message); setBusy(false) } }
-  const needPlan = me?.plan?.required !== false && !me?.plan?.active
+  const member = !!me?.plan?.active
   return (
     <div className="modal" onClick={onClose}>
-      <div className="sheet" onClick={e => e.stopPropagation()}>
-        <h3>Credits</h3>
-        {!signedIn ? <><p>Sign in with Google to draw with Sketcheaze.</p><button className="primary" onClick={() => go(signIn)}>Sign in with Google</button></>
+      <div className={`sheet${member || me?.plan?.complimentary ? '' : ' wide'}`} onClick={e => e.stopPropagation()}>
+        <h3>{member ? 'Your plan and credits' : 'Pick a plan'}</h3>
+        {!signedIn ? <><p>Sign in with Google to start. Your first project is free.</p><button className="primary" onClick={() => go(signIn)}>Sign in with Google</button></>
           : <>
             {me?.plan?.complimentary
               ? <><p className="big">Complimentary <small>plan</small></p><p className="fine">Free for life: drawing, edits, renders and videos cost you nothing.</p></>
-              : <p className="big">{credits(me?.balance).toLocaleString('en-US')} <small>credits</small></p>}
-            <p className="fine">One balance for Sketcheaze and Clipeazy. Drawing and edits use credits; viewing, walking and downloads are free.</p>
-            {me?.plan?.complimentary ? null : needPlan
-              ? <><p>Start your membership (${me?.plan?.price ?? 20} a month, paid back to you as credits) to begin.</p><button className="primary" disabled={busy || !me?.payments} onClick={() => go(startMembership)}>Become a member</button></>
-              : <div className="amounts">{[10, 25, 50, 100].map(a => <button key={a} className="ghost" disabled={busy || !me?.payments} onClick={() => go(() => buyCredits(a))}>${a}</button>)}</div>}
+              : <p className="big">{credits(me?.balance).toLocaleString('en-US')} <small>credits{member && me?.plan?.name ? ` · ${me.plan.name}` : ''}</small></p>}
+            {!member && !me?.plan?.complimentary && trial && <p className="fine">Free trial left: {trial.projects_left} project{trial.projects_left === 1 ? '' : 's'} and {trial.edits_left} change{trial.edits_left === 1 ? '' : 's'}. Renders and videos need a plan.</p>}
+            {!me?.plan?.complimentary && <PlanCards plans={plans} me={me} busy={paying || !me?.payments} onPick={onPick} />}
+            {member && <><p className="fine">Need more this month? Add credits:</p><div className="amounts">{[10, 25, 50, 100].map(a => <button key={a} className="ghost" disabled={busy || !me?.payments} onClick={() => go(() => buyCredits(a))}>${a}</button>)}</div></>}
             {!me?.payments && <p className="fine">Payments are not switched on yet.</p>}
+            <p className="fine">Card, Google Pay or Apple Pay. One balance for Sketcheaze and Clipeazy. Viewing, walking and downloads are always free.</p>
           </>}
         <button className="link close" onClick={onClose}>Close</button>
       </div>

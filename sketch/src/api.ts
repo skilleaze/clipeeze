@@ -41,7 +41,16 @@ async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
   return body as T
 }
 
-export interface Me { enabled: boolean; signedIn?: boolean; balance?: number; isAdmin?: boolean; payments?: boolean; plan?: { active: boolean; price: number; required: boolean; complimentary?: boolean } }
+export interface Me { enabled: boolean; signedIn?: boolean; balance?: number; isAdmin?: boolean; payments?: boolean; plan?: { active: boolean; price: number; required: boolean; complimentary?: boolean; id?: string | null; name?: string | null; credits?: number; cancelled?: boolean; until?: string | null } }
+export interface Plan { id: string; name: string; tagline: string; price_cents: number; credits: number; features: string[]; highlight: boolean }
+export const getPlans = () => call<{ plans: Plan[] }>('/api/billing/plans?app=sketch').then(r => r.plans).catch(() => [] as Plan[])
+export const getTrial = () => call<{ projects_left: number; edits_left: number }>('/api/sketch/trial').catch(() => ({ projects_left: 0, edits_left: 0 }))
+/** Opens Dodo checkout for a Sketcheaze plan (or switches plan for a member). */
+export async function startPlan(plan: string) {
+  const out = await call<{ url?: string; changed?: boolean }>('/api/billing/plan', { method: 'POST', body: JSON.stringify({ from: 'sketch', plan }) })
+  if (out.url) window.location.href = out.url
+  return out
+}
 export const getMe = () => call<Me>('/api/billing/me')
 export const credits = (balanceMicro?: number) => Math.floor((balanceMicro ?? 0) / 1000)
 export async function startMembership() { const { url } = await call<{ url: string }>('/api/billing/plan', { method: 'POST', body: JSON.stringify({ from: 'sketch' }) }); window.location.href = url }

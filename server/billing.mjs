@@ -53,7 +53,7 @@ const DODO_WEBHOOK = envKey("DODO_WEBHOOK_SECRET");
 const DODO_BASE = process.env.DODO_MODE === "live" ? "https://live.dodopayments.com" : "https://test.dodopayments.com";
 const PUBLIC_URL = (process.env.PUBLIC_URL || "https://clipeeze-production.up.railway.app").replace(/\/+$/, "");
 // Payments started on a sister site (Sketcheaze) return there.
-const RETURN_ORIGINS = [PUBLIC_URL, ...(process.env.EXTRA_PUBLIC_URLS || "https://sketcheaze.com,https://www.sketcheaze.com").split(",")].map(s => s.trim().replace(/\/+$/, "")).filter(Boolean);
+const RETURN_ORIGINS = [PUBLIC_URL, ...(process.env.EXTRA_PUBLIC_URLS || "https://sketch.liveeze.com,https://sketcheaze.com,https://www.sketcheaze.com").split(",")].map(s => s.trim().replace(/\/+$/, "")).filter(Boolean);
 const returnUrl = req => {
   const o = (req.get("origin") || "").replace(/\/+$/, "");
   const base = RETURN_ORIGINS.includes(o) ? o : PUBLIC_URL;
@@ -61,6 +61,12 @@ const returnUrl = req => {
   return `${base}${page}?topup=done`;
 };
 
+// Sketcheaze charges at least 2.4x the provider cost (140% markup), so even with the largest plan bonus
+// (20% extra credits) at least half of what the customer pays is margin.
+export const SKETCH_MIN_MARKUP = 140;
+export const fromSketch = req => /sketch\.liveeze\.com|sketcheaze\.com|\/sketch\//.test(`${req.get("origin") || ""} ${req.get("referer") || ""}`) || req.body?.from === "sketch";
+// Cards always, plus Google Pay and Apple Pay where the customer's device and country allow them.
+const PAY_METHODS = ["credit", "debit", "google_pay", "apple_pay"];
 export const billingOn = !!(SB_URL && SB_KEY && SECRET);
 export const MICRO = 1_000_000;
 
@@ -135,7 +141,7 @@ export const claudeHoldUSD = (model, maxOut, inputGuess = 20000) => {
 const money = n => `${Math.ceil(n / 1000).toLocaleString("en-US")} credits`;
 
 /** Takes payment before a generation. Sends the error response itself and returns null when it can't. */
-export async function charge(req, res, costUSD, note) {
+export async function charge(req, res, costUSD, note, opts = {}) {
   const user = await userOf(req);
   if (!user) { res.status(401).json({ error: "Please sign in with Google to create.", code: "signin" }); return null; }
   if (user.partner) {
@@ -143,7 +149,9 @@ export async function charge(req, res, costUSD, note) {
     return { user, ledger: null, price: costUSD ?? 0, balance: null, partner: user.partner };
   }
   if (costUSD == null || !Number.isFinite(costUSD)) { res.status(400).json({ error: "This option can't be priced right now. Try another setting or model." }); return null; }
-  const out = await rpc("cz_charge", { p_uid: user.id, p_cost: Math.ceil(costUSD * MICRO), p_ref: null, p_note: String(note).slice(0, 200) });
+  const out = opts.minMarkup
+    ? await rpc("cz_charge_min", { p_uid: user.id, p_cost: Math.ceil(costUSD * MICRO), p_ref: null, p_note: String(note).slice(0, 200), p_min_markup: opts.minMarkup })
+    : await rpc("cz_charge", { p_uid: user.id, p_cost: Math.ceil(costUSD * MICRO), p_ref: null, p_note: String(note).slice(0, 200) });
   if (!out.ok) {
     if (await autoTopup(user.id)) {
       res.status(402).json({ error: "We're adding credits from your saved card. Try again in a few seconds.", code: "topping_up" });
@@ -210,7 +218,7 @@ const PLAN_ID = /^[a-z0-9-]{2,24}$/;
 async function planProduct(plan) {
   if (plan.dodo_product_id) return plan.dodo_product_id;
   const p = await dodo("/products", {
-    name: `Clipeazy ${plan.name}`, description: `Clipeazy ${plan.name} membership: ${Number(plan.credits).toLocaleString("en-US")} credits every month. Cancel any time.`,
+    name: `${plan.id.startsWith("sketch-") ? "Sketcheaze" : "Clipeazy"} ${plan.name}`, description: `${plan.id.startsWith("sketch-") ? "Sketcheaze" : "Clipeazy"} ${plan.name} membership: ${Number(plan.credits).toLocaleString("en-US")} credits every month. Cancel any time.`,
     tax_category: "digital_products",
     price: { type: "recurring_price", currency: "USD", price: plan.price_cents, discount_bps: 0, purchasing_power_parity: false, tax_inclusive: false,
       payment_frequency_count: 1, payment_frequency_interval: "Month", subscription_period_count: 10, subscription_period_interval: "Year" },
@@ -357,8 +365,15 @@ export function billingRoutes(limit) {
 
   const needsPlan = async uid => { const me = await rpc("cz_me", { p_uid: uid }); return me.plan_required !== false && !me.plan_active; };
 
-  r.get("/plans", async (_req, res) => {
-    try { res.json({ plans: await publicPlans() }); } catch { res.json({ plans: [] }); }
+  r.get("/plans", async (req, res) => {
+    try {
+      if (req.query.app === "sketch") {
+        const r2 = await fetch(`${SB_URL}/rest/v1/rpc/cz_plans_for`, { method: "POST", headers: { apikey: SB_KEY, Authorization: `Bearer ${SB_KEY}`, "Content-Type": "application/json" }, body: JSON.stringify({ p_app: "sketch" }) });
+        const list = r2.ok ? await r2.json() : [];
+        return res.json({ plans: Array.isArray(list) ? list : [] });
+      }
+      res.json({ plans: await publicPlans() });
+    } catch { res.json({ plans: [] }); }
   });
   r.post("/plan", limit(10, 60_000), async (req, res) => {
     const user = await userOf(req);
@@ -379,11 +394,12 @@ export function billingRoutes(limit) {
         return res.json({ ok: true, changed: true });
       }
       const out = await dodo("/checkouts", {
+        allowed_payment_method_types: PAY_METHODS,
         product_cart: [{ product_id: product, quantity: 1 }],
         customer: { email: user.email },
         metadata: { app: "clipeazy", uid: user.id, kind: "plan", plan: pid },
         subscription_data: { metadata: { app: "clipeazy", uid: user.id, kind: "plan", plan: pid } },
-        return_url: `${PUBLIC_URL}/?topup=done`,
+        return_url: returnUrl(req),
       });
       if (!out.checkout_url) throw new Error("no checkout_url");
       res.json({ url: out.checkout_url });
@@ -422,6 +438,7 @@ export function billingRoutes(limit) {
     try {
       const product = await creditProduct();
       const out = await dodo("/checkouts", {
+        allowed_payment_method_types: PAY_METHODS,
         product_cart: [{ product_id: product, quantity: 1, amount: Math.round(dollars * 100) }],
         customer: { email: user.email },
         metadata: { app: "clipeazy", uid: user.id, kind: "topup" },
@@ -443,6 +460,7 @@ export function billingRoutes(limit) {
     try {
       const product = await autopayProduct();
       const out = await dodo("/checkouts", {
+        allowed_payment_method_types: PAY_METHODS,
         product_cart: [{ product_id: product, quantity: 1 }],
         customer: { email: user.email },
         subscription_data: { on_demand: { mandate_only: false, product_price: dollars * 100, product_currency: "USD", product_description: "Clipeazy credits (pay as you go)" } },

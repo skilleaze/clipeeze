@@ -16,7 +16,7 @@ import { renderAvailable } from "./render.mjs";
 import { avatarRoutes } from "./avatar.mjs";
 import { sketchRoutes } from "./sketch.mjs";
 import { filmRoutes } from "./film.mjs";
-import { billingOn, billingRoutes, platform, charge, settle, refund, pending, estimateUSD, userOf, partnerOf } from "./billing.mjs";
+import { billingOn, billingRoutes, platform, charge, settle, refund, pending, estimateUSD, userOf, partnerOf, fromSketch, SKETCH_MIN_MARKUP } from "./billing.mjs";
 const PLATFORM = billingOn;
 
 const RUNWARE = "https://api.runware.ai/v1";
@@ -128,7 +128,7 @@ app.post("/api/generate", limit(30, 60_000), express.json({ limit: "30mb" }), as
   if (built.error) return res.status(400).json({ error: built.error });
   let paid = null;
   if (PLATFORM) {
-    paid = await charge(req, res, estimateUSD(b.modelId, choice), `${model.name || b.modelId}: ${prompt.slice(0, 80)}`);
+    paid = await charge(req, res, estimateUSD(b.modelId, choice), `${fromSketch(req) ? "Sketcheaze render · " : ""}${model.name || b.modelId}: ${prompt.slice(0, 80)}`, fromSketch(req) ? { minMarkup: SKETCH_MIN_MARKUP } : {});
     if (!paid) return;
   }
   try {
@@ -283,7 +283,7 @@ app.use("/api", (_req, res) => res.status(404).json({ error: "Not found" }));
 // Sketcheaze (architecture app) shares this server. It is served on its own domain,
 // and at /sketch/ on any domain for previews.
 const sketchDist = path.join(here, "..", "sketch", "dist");
-const SKETCH_HOSTS = (process.env.SKETCH_HOSTS || "sketcheaze.com,www.sketcheaze.com").split(",").map(s => s.trim().toLowerCase()).filter(Boolean);
+const SKETCH_HOSTS = (process.env.SKETCH_HOSTS || "sketcheaze.com,www.sketcheaze.com,sketch.liveeze.com").split(",").map(s => s.trim().toLowerCase()).filter(Boolean);
 const isSketchHost = req => SKETCH_HOSTS.includes((req.hostname || "").toLowerCase());
 if (existsSync(sketchDist)) {
   const sketchStatic = express.static(sketchDist, { index: false, maxAge: "1h" });
