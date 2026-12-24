@@ -22,18 +22,24 @@ export const platform = {
 };
 // If the main Anthropic key is rejected, out of credit or rate-limited, try the backup key once.
 const FAILOVER = new Set([401, 402, 403, 429, 529]);
+// Spare keys tried in order after the main one: ANTHROPIC_API_KEY_BACKUP, then ANTHROPIC_API_KEY_BACKUP_2.
+const SPARES = [envKey("ANTHROPIC_API_KEY_BACKUP"), envKey("ANTHROPIC_API_KEY_BACKUP_2")].filter(k => k && k !== platform.anthropic);
 export async function withAnthropicBackup(key, run) {
   try { return await run(key); }
   catch (e) {
-    if (!platform.anthropicBackup || key !== platform.anthropic || !FAILOVER.has(e.status)) throw e;
-    console.error(`anthropic: main key failed (${e.status}: ${e.message}); retrying with backup key`);
-    return run(platform.anthropicBackup);
+    if (key !== platform.anthropic || !FAILOVER.has(e.status) || !SPARES.length) throw e;
+    let last = e
+    for (const [i, spare] of SPARES.entries()) {
+      console.error(`anthropic: key failed (${last.status}: ${last.message}); retrying with spare key ${i + 1}`);
+      try { return await run(spare); } catch (e2) { last = e2; if (!FAILOVER.has(e2.status)) throw e2; }
+    }
+    throw last;
   }
 }
 // On start-up, log whether each Anthropic key works (never the key itself).
 if (process.env.NODE_ENV !== "test") setTimeout(async () => {
   const base = process.env.ANTHROPIC_BASE_URL || "https://api.anthropic.com";
-  for (const [name, key] of [["main", envKey("ANTHROPIC_API_KEY")], ["backup", envKey("ANTHROPIC_API_KEY_BACKUP")]]) {
+  for (const [name, key] of [["main", envKey("ANTHROPIC_API_KEY")], ["backup", envKey("ANTHROPIC_API_KEY_BACKUP")], ["backup 2", envKey("ANTHROPIC_API_KEY_BACKUP_2")]]) {
     if (!key) { console.log(`anthropic ${name} key: not set`); continue; }
     try {
       const r = await fetch(`${base}/v1/models?limit=1`, { headers: { "x-api-key": key, "anthropic-version": "2023-06-01" } });
