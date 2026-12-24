@@ -173,7 +173,7 @@ function Home({ plans, me, paying, onPick, projects, signedIn, canSignIn, synced
       <Pricing plans={plans} me={me} busy={paying} onPick={onPick} />
       <Faq />
       <FinalCta onStart={() => { document.getElementById('try')?.scrollIntoView({ behavior: 'smooth' }); setTimeout(() => input.current?.click(), 500) }} />
-      <footer className="foot"><span>© {new Date().getFullYear()} Sketcheaze</span><span>Concept and design-development drawings. Have an engineer check them before construction.</span></footer>
+      <footer className="foot"><span>© {new Date().getFullYear()} Sketcheaze · Skilleaze Global LLP · <a href="./terms.html">Terms</a> · <a href="./refunds.html">Refunds</a> · <a href="./privacy.html">Privacy</a> · <a href="mailto:skilleaze.com@gmail.com">Contact</a></span><span>Concept and design-development drawings. Have an engineer check them before construction.</span></footer>
     </main>
   )
 }

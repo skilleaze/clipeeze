@@ -65,8 +65,7 @@ const returnUrl = req => {
 // (20% extra credits) at least half of what the customer pays is margin.
 export const SKETCH_MIN_MARKUP = 140;
 export const fromSketch = req => /sketch\.liveeze\.com|sketcheaze\.com|\/sketch\//.test(`${req.get("origin") || ""} ${req.get("referer") || ""}`) || req.body?.from === "sketch";
-// Cards always, plus Google Pay and Apple Pay where the customer's device and country allow them.
-const PAY_METHODS = ["credit", "debit", "google_pay", "apple_pay"];
+// Checkout shows every payment method switched on in the Dodo dashboard (cards, Google Pay, Apple Pay, UPI and more).
 export const billingOn = !!(SB_URL && SB_KEY && SECRET);
 export const MICRO = 1_000_000;
 
@@ -394,7 +393,6 @@ export function billingRoutes(limit) {
         return res.json({ ok: true, changed: true });
       }
       const out = await dodo("/checkouts", {
-        allowed_payment_method_types: PAY_METHODS,
         product_cart: [{ product_id: product, quantity: 1 }],
         customer: { email: user.email },
         metadata: { app: "clipeazy", uid: user.id, kind: "plan", plan: pid },
@@ -438,7 +436,6 @@ export function billingRoutes(limit) {
     try {
       const product = await creditProduct();
       const out = await dodo("/checkouts", {
-        allowed_payment_method_types: PAY_METHODS,
         product_cart: [{ product_id: product, quantity: 1, amount: Math.round(dollars * 100) }],
         customer: { email: user.email },
         metadata: { app: "clipeazy", uid: user.id, kind: "topup" },
@@ -460,7 +457,6 @@ export function billingRoutes(limit) {
     try {
       const product = await autopayProduct();
       const out = await dodo("/checkouts", {
-        allowed_payment_method_types: PAY_METHODS,
         product_cart: [{ product_id: product, quantity: 1 }],
         customer: { email: user.email },
         subscription_data: { on_demand: { mandate_only: false, product_price: dollars * 100, product_currency: "USD", product_description: "Clipeazy credits (pay as you go)" } },

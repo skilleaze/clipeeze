@@ -463,3 +463,4 @@ a.ghost { text-decoration: none; display: inline-flex; align-items: center; }
   .proof { grid-template-columns: 1fr; }
   .hero-cta .lg { width: 100%; justify-content: center; }
 }
+.foot a { color: var(--ink2); }
