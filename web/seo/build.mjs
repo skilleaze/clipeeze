@@ -38,7 +38,7 @@ const faqLd = (f) => ({ "@type": "FAQPage", mainEntity: f.map(([q, a]) => ({ "@t
 const cards = (xs) => `<div class="cp-cards">${xs.map(([a, b, u]) => `<div class="cp-card"><h3>${u ? `<a href="${esc(u)}">${esc(a)}</a>` : esc(a)}</h3><p>${esc(b)}</p></div>`).join("")}</div>`;
 const nearby = (c, n) => [...live.filter((x) => x !== c && x.near && x.near === c.near), ...live.filter((x) => x !== c && x.country === c.country && x.near !== c.near), ...live.filter((x) => x.country !== c.country)].slice(0, n);
 
-function page({ url, title, desc, h1, lead, eyebrow, trail, body, ld, open }) {
+function page({ url, title, desc, h1, lead, eyebrow, trail, body, ld, open, answer }) {
   const abs = SITE + (url === "/" ? "/" : U(url));
   const graph = [{ "@type": "WebPage", "@id": abs + "#webpage", url: abs, name: title, description: desc, inLanguage: "en", publisher: { "@type": "Organization", "@id": SITE + "/#organization", name: B.name, url: SITE + "/" } },
     { "@type": "BreadcrumbList", itemListElement: trail.map(([n, u], i) => ({ "@type": "ListItem", position: i + 1, name: n, item: SITE + (u === "/" ? "/" : U(u)) })) }, ...(ld || [])];
@@ -68,7 +68,7 @@ ${B.icons}
 <body>
 <header class="cp-head"><div class="cp-w"><a class="cp-logo" href="/" aria-label="${esc(B.name)} home">${B.logo}</a><nav aria-label="Main">${B.nav.map(([n, u]) => `<a href="${u}">${esc(n)}</a>`).join("")}<a href="${U("/locations")}">Locations</a></nav><a class="cp-btn cp-small" href="${esc(B.cta[1])}">${esc(B.cta[0])}</a></div></header>
 <main>
-<section class="cp-hero"><div class="cp-w"><p class="cp-crumbs">${trail.map(([n, u], i) => (i === trail.length - 1 ? esc(n) : `<a href="${u === "/" ? "/" : U(u)}">${esc(n)}</a>`)).join(" / ")}</p><p class="cp-eye">${esc(eyebrow)}</p><h1>${esc(h1)}</h1><p class="cp-lead">${esc(lead)}</p><div class="cp-acts"><a class="cp-btn" href="${esc(B.cta[1])}">${esc(B.cta[0])}</a>${B.cta2 ? `<a class="cp-btn cp-ghost" href="${esc(B.cta2[1])}">${esc(B.cta2[0])}</a>` : ""}</div>${B.trust ? `<p class="cp-trust">${esc(B.trust)}</p>` : ""}</div></section>
+<section class="cp-hero"><div class="cp-w"><p class="cp-crumbs">${trail.map(([n, u], i) => (i === trail.length - 1 ? esc(n) : `<a href="${u === "/" ? "/" : U(u)}">${esc(n)}</a>`)).join(" / ")}</p><p class="cp-eye">${esc(eyebrow)}</p><h1>${esc(h1)}</h1><p class="cp-lead">${esc(lead)}</p><div class="cp-acts"><a class="cp-btn" href="${esc(B.cta[1])}">${esc(B.cta[0])}</a>${B.cta2 ? `<a class="cp-btn cp-ghost" href="${esc(B.cta2[1])}">${esc(B.cta2[0])}</a>` : ""}</div>${B.trust ? `<p class="cp-trust">${esc(B.trust)}</p>` : ""}</div></section>${answer ? `\n<section class="cp-sec cp-answer-sec"><div class="cp-w"><p class="cp-answer">${esc(answer)}</p></div></section>` : ""}
 ${body}
 <section class="cp-cta"><div class="cp-w"><h2>${esc(B.end[0])}</h2><p>${esc(B.end[1])}</p><a class="cp-btn" href="${esc(B.cta[1])}">${esc(B.cta[0])}</a></div></section>
 </main>
@@ -84,14 +84,14 @@ const uses = (c) => c.sectors.map((x) => [SECTOR[x].replace(/^./, (y) => y.toUpp
 function servicePage(s, c) {
   const url = `/${c.slug}/${s.slug}`, h1 = inCity(s, c), f = [...s.faqs, ...localQ(s, c)], i = SERVICES.indexOf(s);
   const rel = [1, 2, 3, 4].map((n) => SERVICES[(i + n) % SERVICES.length]).filter((r) => r !== s);
-  return page({ url, title: `${h1} | ${B.name}`, desc: trim(`${h1}. ${s.lead} ${B.descEnd}`, 158), h1, lead: s.lead, eyebrow: `${c.name}, ${c.country}`, trail: [["Home", "/"], [c.name, "/" + c.slug], [s.name, url]],
+  return page({ url, title: `${h1} | ${B.name}`, desc: trim(`${h1}. ${s.lead} ${B.descEnd}`, 158), h1, lead: s.lead, answer: s.answer, eyebrow: `${c.name}, ${c.country}`, trail: [["Home", "/"], [c.name, "/" + c.slug], [s.name, url]],
     body: `<section class="cp-sec"><div class="cp-w cp-two"><h2>${esc(pick(url, B.whatHeads))}</h2><div><p>${esc(s.what)}</p></div></div></section>
 <section class="cp-sec cp-alt"><div class="cp-w cp-two"><h2>${esc(s.name)} for ${esc(c.name)}</h2><div>${localText(c, url)}</div></div></section>
 <section class="cp-sec"><div class="cp-w"><h2>What you get</h2>${cards(s.get)}</div></section>
 <section class="cp-sec cp-alt"><div class="cp-w"><h2>${esc(B.useHead.replace("{city}", c.name))}</h2>${cards(uses(c))}</div></section>
 ${faqs(f)}
 <section class="cp-sec cp-alt"><div class="cp-w cp-two"><div><h2>More in ${esc(c.name)}</h2>${links([...rel.map((r) => [inCity(r, c), `/${c.slug}/${r.slug}`]), [`Everything in ${c.name}`, "/" + c.slug]])}</div><div><h2>Other places</h2>${links([...nearby(c, 6).map((n) => [inCity(s, n), `/${n.slug}/${s.slug}`]), [`${s.name}, all cities`, `/services/${s.slug}`]])}</div></div></section>`,
-    ld: [{ "@type": B.ldType || "Service", name: h1, ...(B.ldType ? { applicationCategory: B.ldCat, operatingSystem: "Web" } : { serviceType: s.name, areaServed: { "@type": "City", name: c.name } }), description: s.lead, url: SITE + U(url), provider: { "@id": SITE + "/#organization" } }, faqLd(f)] });
+    ld: [{ "@type": B.ldType || "Service", name: h1, ...(B.ldType ? { applicationCategory: B.ldCat, operatingSystem: "Web" } : { serviceType: s.name, areaServed: { "@type": "City", name: c.name } }), description: s.answer || s.lead, url: SITE + U(url), provider: { "@id": SITE + "/#organization" } }, faqLd(f)] });
 }
 function cityPage(c) {
   const url = "/" + c.slug, h1 = B.cityH1(c), f = localQ(SERVICES[0], c);
@@ -105,7 +105,7 @@ ${faqs(f)}
 const groups = () => [...new Set(live.map((c) => c.country))].map((n) => [n, live.filter((c) => c.country === n)]);
 function hub(s) {
   const url = `/services/${s.slug}`;
-  return page({ url, title: `${s.name} | ${B.name}`, desc: trim(`${s.lead} ${s.what}`, 158), h1: s.name, lead: s.lead, eyebrow: B.name, trail: [["Home", "/"], ["Locations", "/locations"], [s.name, url]],
+  return page({ url, title: `${s.name} | ${B.name}`, desc: trim(`${s.lead} ${s.what}`, 158), h1: s.name, lead: s.lead, answer: s.answer, eyebrow: B.name, trail: [["Home", "/"], ["Locations", "/locations"], [s.name, url]],
     body: `<section class="cp-sec"><div class="cp-w cp-two"><h2>${esc(pick(url, B.whatHeads))}</h2><div><p>${esc(s.what)}</p></div></div></section><section class="cp-sec cp-alt"><div class="cp-w"><h2>What you get</h2>${cards(s.get)}</div></section>${faqs(s.faqs)}<section class="cp-sec cp-alt"><div class="cp-w"><h2>Choose your city</h2>${groups().map(([n, cs]) => `<h3>${esc(n)}</h3>${links(cs.map((c) => [inCity(s, c), `/${c.slug}/${s.slug}`]), "cp-cols")}`).join("")}</div></section>`, ld: [faqLd(s.faqs)] });
 }
 const locations = () => page({ url: "/locations", title: `Locations | ${B.name}`, desc: trim(`Cities and towns on the ${B.name} website. Choose yours to see everything available there. ${B.descEnd}`, 158), h1: "Locations", lead: "Choose your city to see everything available there.", eyebrow: B.name, trail: [["Home", "/"], ["Locations", "/locations"]],
