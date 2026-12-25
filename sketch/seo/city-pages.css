@@ -20,3 +20,5 @@ details{border-top:1px solid #D9DFEA}details:last-child{border-bottom:1px solid 
 .cp-cta{background:#F3F6FB;color:#0B1730;padding:clamp(56px,8vw,92px) 0}.cp-cta p{margin:14px 0 24px}
 .cp-foot{border-top:1px solid #D9DFEA;padding:34px 0;font-size:15px;color:#56627A}.cp-foot a{margin-right:16px;display:inline-block;padding:6px 0}.cp-note{font-size:14px;max-width:80ch}
 @media(max-width:820px){.cp-two{grid-template-columns:minmax(0,1fr)}.cp-head nav{display:none}.cp-head .cp-w{min-height:64px}.cp-hero{padding:28px 0 52px}.cp-head .cp-w{gap:12px}.cp-logo img{height:26px}.cp-small{padding:0 13px;font-size:14px}}
+.cp-answer-sec { padding-top: 28px; padding-bottom: 8px; }
+.cp-answer { font-size: 1.12rem; line-height: 1.6; max-width: 760px; margin: 0; }

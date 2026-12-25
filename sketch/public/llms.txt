@@ -1,0 +1,27 @@
+# Sketcheaze
+
+> Sketcheaze is a browser tool that turns a hand sketch, a PDF floor plan or a photo of a building into a measured 2D plan and a 3D model you can walk through. It exports PDF, DXF, SketchUp (DAE), GLB and IFC. It is for architects, interior designers, contractors and home owners. Its drawings are for concept and design development and do not replace approval drawings by a licensed professional. Sketcheaze is part of The Eaze Group. Contact: skilleaze.com@gmail.com
+
+## Main pages
+- [Home](https://sketcheaze.com/): the app, how it works, plans and the 3-day trial
+- [About and facts](https://sketcheaze.com/about): what Sketcheaze is, who it serves, exports, limits, contact
+- [Locations](https://sketcheaze.com/locations): cities with local pages
+
+## Services
+- [Sketch to 3D](https://sketcheaze.com/services/sketch-to-3d)
+- [Floor plan to 3D](https://sketcheaze.com/services/floor-plan-to-3d)
+- [AI floor plan generator](https://sketcheaze.com/services/ai-floor-plan-generator)
+- [Floor plan maker](https://sketcheaze.com/services/floor-plan-maker)
+- [AI architecture software](https://sketcheaze.com/services/ai-architecture-software)
+- [AI rendering](https://sketcheaze.com/services/ai-rendering)
+- [SketchUp alternative](https://sketcheaze.com/services/sketchup-alternative)
+- [House design software](https://sketcheaze.com/services/house-design-software)
+- [AI interior design](https://sketcheaze.com/services/ai-interior-design)
+- [3D walkthrough](https://sketcheaze.com/services/3d-walkthrough)
+- [Photo to 3D model](https://sketcheaze.com/services/photo-to-3d-model)
+- [PDF to CAD (DXF)](https://sketcheaze.com/services/pdf-to-dwg)
+
+## Policies
+- [Terms](https://sketcheaze.com/terms.html)
+- [Refunds](https://sketcheaze.com/refunds.html)
+- [Privacy](https://sketcheaze.com/privacy.html)

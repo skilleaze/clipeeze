@@ -290,7 +290,7 @@ const cityPages = root => {
   const known = existsSync(list) ? new Set(JSON.parse(readFileSync(list, "utf8"))) : new Set();
   return (req, res, next) => {
     const p = req.path.length > 1 ? req.path.replace(/\/+$/, "") : req.path;
-    const guide = /^\/guides(\/[a-z0-9-]+)?$/.test(p) && existsSync(path.join(root, p + ".html"));
+    const guide = (/^\/guides(\/[a-z0-9-]+)?$/.test(p) || p === "/about") && existsSync(path.join(root, p + ".html"));
     if (!known.has(p) && !guide) return next();
     if (p !== req.path) return res.redirect(301, p);
     res.sendFile(path.join(root, p + ".html"), { maxAge: "1h" });
