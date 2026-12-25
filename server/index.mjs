@@ -316,7 +316,12 @@ if (existsSync(sketchDist)) {
   const sketchCities = cityPages(sketchDist);
   app.use((req, res, next) => isSketchHost(req) ? sketchCities(req, res, next) : next());
   app.use((req, res, next) => isSketchHost(req) ? sketchStatic(req, res, next) : next());
-  app.get(/.*/, (req, res, next) => isSketchHost(req) ? sketchIndex(req, res) : next());
+  // The app lives at "/". Any other unknown address answers 404 (with the app, so people can still get home), so Google sees no soft 404s.
+  app.get(/.*/, (req, res, next) => {
+    if (!isSketchHost(req)) return next();
+    if (req.path === "/" || req.path === "/index.html") return sketchIndex(req, res);
+    res.status(404).sendFile(path.join(sketchDist, "index.html"));
+  });
 }
 
 const dist = path.join(here, "..", "web", "dist");
