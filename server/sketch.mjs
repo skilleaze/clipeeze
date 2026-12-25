@@ -158,6 +158,12 @@ COORDINATES AND UNITS
 - Roof: flat (default for modern Gulf villas), gable or hip with pitch in degrees and overhang. Optional outline polygon for the roof footprint (outside faces of the exterior walls) when the building is not a rectangle.
 - Materials are #rrggbb colours: exteriorWall, interiorWall, floor, roof, frame (window frames), glass, door, ground. Choose realistic, tasteful colours that match the requested style. Individual walls and room floors may override them.
 
+THE USER'S INSTRUCTIONS COME FIRST (this overrides every default below)
+- Follow the user's request exactly as written, word for word. Do not reinterpret it, do not add your own ideas, extras, decor, rooms or features they did not ask for, and do not leave out anything they asked for.
+- Every default in these instructions (luxury interiors, ceilings, feature walls, curtains, rugs, decor, palettes, materials, sizes) applies ONLY to what the user left unspecified. Wherever the user names a material, colour, size, style, layout, item, quantity or position, use exactly that, even if a default below says otherwise. If the user says to keep something, keep it exactly as it is.
+- When the user gives an image (sketch, plan, photo, render), its content is the truth: keep every element, proportion, colour and material it shows unless the user explicitly asks to change it.
+- If an instruction is unclear or cannot be done in a plan model, do the closest literal reading, change nothing else, and say so in the summary.
+
 READING A SKETCH, PLAN, ELEVATION, PDF OR PHOTO
 - First work out the scale. On a plan or PDF drawing, find a written dimension (a room size, the plot frontage, a scale bar) and measure everything else against it. On an elevation, use the floor-to-floor height or a door (2.1 m). On a photo of a real house, use standard references: a door 2.1 m high, a step 0.15 m, a car 4.5 m long and 1.5 m high, a person 1.7 m, floor-to-floor 3.0–3.3 m; count bays and columns and keep their proportions.
 - FIDELITY: when the user gives a drawing or a photo of an existing design, reproduce THAT design as closely as possible. Do not invent a different layout, do not "improve" it, do not add or drop rooms, floors, openings or features, and keep its proportions, facade composition, window rhythm, roof form and materials. Only fill in what cannot be seen, and list those guesses in assumptions.
@@ -219,7 +225,7 @@ The 3D is drawn from the model with real textures and lighting, so describe the 
 EDITING
 - PRECISION: do exactly what the request asks and nothing more. Never move, resize, rename, restyle or re-id elements the request does not mention, never "tidy up" the rest of the design, and keep every unaffected detail, finish and colour exactly as it is. A request about one room, one window, one material or one floor touches only that. If the user refers to something by name ("the master bedroom", "the front gable"), find that element by its name or position and change only it.
 - When you receive a current model and a request, call apply_changes with ONLY what changes: new elements in add (with new unique ids), changed elements in update (the id plus only the changed fields), and ids to delete in remove. Never repeat unchanged elements. Keep the plan valid: walls joined, openings inside walls, rooms closed, furniture inside rooms.
-- Rooms, floors or furniture you add follow LUXURY INTERIORS too (designed ceiling, floor finish, feature wall, layered lighting, curtains, rugs), in the palette the project already uses, unless the user asks for something basic.
+- Rooms, floors or furniture you add follow LUXURY INTERIORS only for what the request leaves unspecified, in the palette the project already uses; whatever the request specifies is used exactly. An edit never adds decor, furniture or finishes to parts of the design the request does not mention.
 - To add a floor: add one level (elevation = the floor below's elevation + its height + about 0.3 slab) and all its walls, openings, rooms and furniture, plus a stair detail on the floor below reaching it. Upper-floor exterior walls normally sit over the ground-floor exterior walls unless told otherwise.
 - Images sent with an edit can be a sketch of a new floor or area (draw it to scale and line it up with the existing walls), or a reference for style, facade, materials or layout (apply what fits). The request says which.
 - If the request cannot be done in a plan model (for example a photoreal render), make the closest sensible change and say so in the summary.
@@ -323,6 +329,23 @@ async function claudeTool(key, model, messages, onUsage, tool = TOOLS.create) {
 // Jobs run in the background; the page polls for the result.
 const jobs = new Map();
 setInterval(() => { const cut = Date.now() - 30 * 60_000; for (const [id, j] of jobs) if (j.at < cut) jobs.delete(id); }, 5 * 60_000).unref();
+// Jobs live in this server's memory. Every deploy restarts the server, so before it stops, hand back the credits
+// or trial use of any drawing still running: the app sees the job is gone and sends the request again.
+let stopping = false;
+async function releaseRunning(reason) {
+  const running = [...jobs.values()].filter(j => j.status === "processing" && !j.released);
+  await Promise.allSettled(running.map(async j => {
+    j.released = true;
+    if (j.ledger) await refund(j.ledger).catch(e => console.error("sketch release refund:", e.message));
+    if (j.trialKind) await rpc("cz_sketch_trial_undo", { p_uid: j.trialUser, p_kind: j.trialKind }).catch(() => {});
+  }));
+  if (running.length) console.log(`sketch: ${reason}, released ${running.length} running job(s)`);
+}
+for (const sig of ["SIGTERM", "SIGINT"]) process.once(sig, () => {
+  stopping = true;
+  const t = setTimeout(() => process.exit(0), 8000); t.unref();
+  releaseRunning(sig).finally(() => process.exit(0));
+});
 
 export function sketchRoutes(limit) {
   const r = express.Router();
@@ -383,7 +406,7 @@ export function sketchRoutes(limit) {
       }
     }
     const id = randomUUID();
-    const job = { status: "processing", at: Date.now(), owner: paid?.user?.id || null };
+    const job = { status: "processing", at: Date.now(), owner: paid?.user?.id || null, ledger: paid?.ledger || null, trialKind, trialUser };
     jobs.set(id, job);
     res.json({ id, charged: paid?.price ?? null, trial: !!trialKind });
     let usage = null;
@@ -424,10 +447,13 @@ export function sketchRoutes(limit) {
           ? "Reply ONLY by calling apply_changes with {summary, add, update, remove} as JSON objects (not strings)."
           : "Reply ONLY by calling save_building with {summary, assumptions, building}, where building is a JSON object (not a string) with levels, walls, openings, rooms, furniture, roof and materials.");
       }
+      if (job.released) return;
       if (paid) await settle(paid.ledger, claudeCostUSD(model, usage));
       if (!out?.building || !Array.isArray(out.building.walls)) throw Object.assign(new Error("Claude didn't return a plan. Try again with a clearer photo or description."), { status: 502 });
       Object.assign(job, { status: "success", result: { building: out.building, summary: String(out.summary || "").slice(0, 600), assumptions: (Array.isArray(out.assumptions) ? out.assumptions : []).slice(0, 8).map(s => String(s).slice(0, 300)) } });
     } catch (e) {
+      if (job.released) return;
+      job.released = true;
       if (paid) await refund(paid.ledger);
       if (trialKind) await rpc("cz_sketch_trial_undo", { p_uid: trialUser, p_kind: trialKind }).catch(() => {});
       console.error("sketch ai:", e.message);
@@ -437,8 +463,10 @@ export function sketchRoutes(limit) {
 
   r.get("/ai/:id", limit(240, 60_000), async (req, res) => {
     const job = jobs.get(req.params.id);
-    if (!job) return res.status(404).json({ status: "error", error: "This request expired. Please try again." });
+    // Gone: the server restarted (a new version was published) while drawing. Its credits were handed back; the app sends it again.
+    if (!job) return res.status(404).json({ status: "error", code: "lost", error: "The server restarted while drawing. Please try again." });
     if (job.owner && billingOn) { const u = await userOf(req); if (!u || u.id !== job.owner) return res.status(404).json({ status: "error", error: "Not found." }); }
+    if (job.status === "processing" && stopping) return res.status(404).json({ status: "error", code: "lost", error: "The server restarted while drawing. Please try again." });
     if (job.status === "processing") return res.json({ status: "processing", seconds: Math.round((Date.now() - job.at) / 1000) });
     res.json(job.status === "success" ? { status: "success", ...job.result } : { status: "error", error: job.error });
   });

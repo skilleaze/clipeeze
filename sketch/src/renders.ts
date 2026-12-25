@@ -128,15 +128,19 @@ export function renderPrompt(b: Building, v: View, style: string, withOriginal =
   const inside = v.kind === 'interior' || !!v.interior
   const subject = inside && room ? `the ${room.name.toLowerCase()} interior` : inside ? 'this interior' : v.ortho ? 'this architectural elevation of the house' : v.kind === 'custom' ? 'this view of the building' : 'the exterior of this house'
   const night = /dusk|night|evening|blue hour/i.test(style)
+  // A preset is a look the user picked; anything else they typed is an instruction, and is followed word for word.
+  const preset = STYLES.some(x => x.text === style.trim())
+  const own = style.trim() && !preset ? style.trim() : ''
   return [
     `Image 1 is an accurate 3D model view. Turn it into a photorealistic, professional architectural visualisation of ${subject}, with the quality of a V-Ray or Corona render by a top visualisation studio.`,
-    'GEOMETRY IS FIXED: keep exactly the same camera position, lens and framing, and exactly the same architecture: the same number of floors, the same walls, roof shape, gables, columns, arches, balconies, railings, stairs, every door and window in the same place and size, and the same furniture layout. Do not add, remove, move or resize anything; do not add floors, windows or rooms. Only make it real.',
+    'GEOMETRY IS FIXED: keep exactly the same camera position, lens and framing, and exactly the same architecture: the same number of floors, the same walls, roof shape, gables, columns, arches, balconies, railings, stairs, every door and window in the same place and size, and the same furniture and objects in the same places. Do not add, remove, move or resize anything; do not add floors, windows, rooms, furniture, decor, plants, people or objects that are not in image 1. Keep the colours and materials of image 1. Only make it real.',
+    own ? `THE USER'S INSTRUCTIONS, follow them exactly and completely, change nothing else and add no ideas of your own: "${own}"` : '',
     withOriginal ? 'Image 2 is the user\'s original photo of the real design: match its facade materials, colours, textures and finishes wherever they are visible, while keeping the geometry of image 1.' : '',
     v.ortho ? 'Keep it a straight orthographic elevation with no perspective, every vertical and horizontal line straight, the building centred, a soft daylight and a light, clean background.' : '',
-    `Materials and light: physically based materials (real stone, plaster, timber grain, brushed metal, reflective glass with subtle reflections, marble veining, fabric texture), global illumination, soft area-light shadows, ambient occlusion in corners, correct scale of every texture. Style: ${style || STYLES[0].text}. Every surface must look expensive and finished: no plain or builder-grade surfaces, crisp joinery, perfect stone veining, premium fabrics.`,
+    `Materials and light: physically based materials (real stone, plaster, timber grain, brushed metal, reflective glass with subtle reflections, marble veining, fabric texture), global illumination, soft area-light shadows, ambient occlusion in corners, correct scale of every texture.${preset ? ` Look: ${style.trim()}, applied to the materials and light already in the model.` : ''}`,
     inside
-      ? `Interior photography: ${night ? 'warm interior lighting on, lamps and downlights glowing, dark blue sky outside the windows' : 'soft natural daylight from the windows balanced with warm accent lighting'}, styled like a luxury interior design magazine cover (Architectural Digest level): designer decor, cushions, throws, coffee-table books, orchids and plants, sculptures and art where they fit, glowing cove lighting and chandeliers, no clutter.`
-      : `Exterior photography: ${night ? 'blue-hour sky, warm light glowing from every window and the garden lights' : 'clear sky with soft clouds, late-morning sun'}, manicured landscaping and paving matching the model, two-point perspective with vertical lines kept vertical.`,
+      ? `Interior photography: ${night ? 'warm interior lighting on, lamps and downlights glowing, dark blue sky outside the windows' : 'soft natural daylight from the windows balanced with warm accent lighting'}.`
+      : `Exterior photography: ${night ? 'blue-hour sky, warm light glowing from every window and the garden lights' : 'clear sky with soft clouds, late-morning sun'}, landscaping and paving exactly as in the model, two-point perspective with vertical lines kept vertical.`,
     'Sharp, high dynamic range, natural colours, realistic depth of field only where a photographer would use it. No people, no text, no watermark, no borders.',
   ].filter(Boolean).join(' ')
 }

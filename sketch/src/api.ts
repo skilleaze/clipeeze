@@ -72,15 +72,36 @@ export interface AiResult { building: unknown; summary: string; assumptions: str
 
 /** Sends a drafting request and waits for Claude to finish (polling the background job). */
 export async function draft(req: { prompt: string; images: AiImage[]; building?: unknown; history?: string[]; quality?: 'best'; check?: boolean; brief?: string; issues?: string[] }, onTick?: (s: number) => void, signal?: AbortSignal): Promise<AiResult> {
-  const { id } = await call<{ id: string }>('/api/sketch/ai', { method: 'POST', body: JSON.stringify(req) })
   const started = Date.now()
-  for (;;) {
-    if (signal?.aborted) throw new ApiError('Cancelled.')
-    await new Promise(r => setTimeout(r, 2500))
-    onTick?.(Math.round((Date.now() - started) / 1000))
-    const s = await call<{ status: string; error?: string } & Partial<AiResult>>(`/api/sketch/ai/${id}`)
-    if (s.status === 'success') return { building: s.building, summary: s.summary || '', assumptions: s.assumptions || [] }
-    if (s.status === 'error') throw new ApiError(s.error || 'Something went wrong.')
+  const wait = (ms: number) => new Promise(r => setTimeout(r, ms))
+  // A new version of the server can be published while a drawing runs: the server restarts and the drawing is lost
+  // (its credits are handed back). Then send the same request again, and ride out the few seconds of the restart.
+  const transient = (e: unknown) => e instanceof TypeError || (e instanceof ApiError && (e.code === 'lost' || e.status === 404 || e.status === 502 || e.status === 503 || e.status === 504))
+  for (let attempt = 0; ; attempt++) {
+    let id: string
+    try { ({ id } = await call<{ id: string }>('/api/sketch/ai', { method: 'POST', body: JSON.stringify(req) })) }
+    catch (e) { if (attempt < 4 && transient(e) && !(e instanceof ApiError && e.status === 404)) { await wait(5000); continue } throw e }
+    let misses = 0
+    try {
+      for (;;) {
+        if (signal?.aborted) throw new ApiError('Cancelled.')
+        await wait(2500)
+        onTick?.(Math.round((Date.now() - started) / 1000))
+        let s: { status: string; error?: string } & Partial<AiResult>
+        try { s = await call(`/api/sketch/ai/${id}`); misses = 0 }
+        catch (e) {
+          if (e instanceof ApiError && e.code === 'lost') throw e
+          if (transient(e) && ++misses < 8) continue // the server is restarting: keep asking for a few seconds
+          throw e
+        }
+        if (s.status === 'success') return { building: s.building, summary: s.summary || '', assumptions: s.assumptions || [] }
+        if (s.status === 'error') throw new ApiError(s.error || 'Something went wrong.')
+      }
+    } catch (e) {
+      if (attempt < 2 && transient(e)) { await wait(4000); continue }
+      if (transient(e)) throw new ApiError('The server was restarting and the drawing could not finish. You were not charged. Please try again in a minute.')
+      throw e
+    }
   }
 }
 
