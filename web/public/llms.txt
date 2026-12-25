@@ -1,0 +1,29 @@
+# Clipeazy
+
+> Clipeazy is an online AI studio for video, images, posters, motion graphics, talking avatars, voiceovers, music and reel editing. It runs in the browser, uses monthly plans with credits, and is part of The Eaze Group.
+
+## Main pages
+- [Studio](https://www.clipeazy.com/): make videos, images, avatars, audio and designs
+- [About Clipeazy](https://www.clipeazy.com/about): facts, who it serves, how to buy, contact
+- [Plans and pricing](https://www.clipeazy.com/pricing): monthly plans with credits
+- [Locations](https://www.clipeazy.com/locations): city pages
+- [Guides](https://www.clipeazy.com/guides): how to choose tools and services
+
+## Services
+- [AI video generator](https://www.clipeazy.com/services/ai-video-generator)
+- [Text to video AI](https://www.clipeazy.com/services/text-to-video-ai)
+- [Image to video AI](https://www.clipeazy.com/services/image-to-video-ai)
+- [AI image generator](https://www.clipeazy.com/services/ai-image-generator)
+- [AI avatar generator](https://www.clipeazy.com/services/ai-avatar-generator)
+- [AI voice generator](https://www.clipeazy.com/services/ai-voice-generator)
+- [AI voice cloning](https://www.clipeazy.com/services/ai-voice-cloning)
+- [AI poster maker](https://www.clipeazy.com/services/ai-poster-maker)
+- [Motion graphics maker](https://www.clipeazy.com/services/motion-graphics-maker)
+- [AI video editor](https://www.clipeazy.com/services/ai-video-editor)
+- [AI music generator](https://www.clipeazy.com/services/ai-music-generator)
+- [AI reel maker](https://www.clipeazy.com/services/ai-reel-maker)
+
+## Policies
+- [Terms](https://www.clipeazy.com/terms.html)
+- [Refunds](https://www.clipeazy.com/refunds.html)
+- [Privacy](https://www.clipeazy.com/privacy.html)
