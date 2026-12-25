@@ -8,6 +8,8 @@
 - Runware needs a top up (at least 5 US dollars) or nothing in the studio generates, so no real examples can be made for /services pages.
 - Answer the four questions in AUTOPILOT.md section 10.
 
+- Prices: may the plan prices (19, 49, 99, 249 US dollars) be shown on /about and llms.txt? The test run added them without asking; they were removed until you say yes.
+
 ## Needs browser
 - Search Console (Google account muneezahmed.com@gmail.com, property https://www.clipeazy.com/): request indexing for /about, /dubai/ai-video-generator, /services/ai-video-generator, /locations. Daily quota was used up on 26 Dec.
 - Search Console: sitemap-guides.xml showed "Couldn't fetch" right after submitting on 26 Dec (the file opens fine). Check again; resubmit if still failing.
@@ -29,3 +31,4 @@
 - 2026-12-26 Sat (AI search): health check OK (all key pages and sitemaps 200). SEO check was failing on the Search Console file googlef8a61d87548dca46.html (not a page); check.mjs now skips google*.html, file kept. Check passed on 126 pages.
 - 2026-12-26 Sat: added a direct answer "How much does Clipeazy cost?" to /about (text and FAQ data) and plan prices to llms.txt, from the live /api/billing/plans (19/49/99/249 USD). Facts on /about, llms.txt and Organization data match. /brand style guide contradicts the hidden-prices rule: flagged under Needs Muneez, not changed.
 - 2026-12-26 Sat: listing follow-up not possible, none created yet (seo/LISTINGS.md still waits for approval). 2 pages changed.
+- 2026-12-26 setup review: test run worked (clone, build, check, push, log). Its price answer on /about and llms.txt was taken back out, because prices need Muneez's yes. Its check.mjs fix for the Search Console file stays.

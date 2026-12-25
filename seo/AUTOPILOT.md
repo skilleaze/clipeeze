@@ -243,3 +243,6 @@ When setup is done, send me a short message: what was already there, what you se
   If the cloud shell cannot reach api.indexnow.org, note it in the log and skip.
 - Facts correction (Dec 2026): the studio does NOT show prices or credit costs before a generation (Muneez asked to hide them), and image generation has no free model today. Do not claim either. Plans: Starter $19, Creator $49, Pro $99, Studio $249 a month, credits each month (admin can change them, so check the live /api/billing/plans before quoting).
 - Guides: First guides are live. Later guides open with `node web/seo/open-guide.mjs <name>` from one month after 26 Dec 2026, at most one a week.
+
+## 13. Hard rule from the setup (26 Dec 2026)
+Prices: do not add plan prices, credit amounts or money figures to any page, llms.txt or page data, even if they are real and live on /api/billing/plans. Muneez must say yes first (section 1). The first test run added them; they were taken out again.
