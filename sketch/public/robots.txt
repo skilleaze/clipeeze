@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://sketcheaze.com/sitemap-guides.xml

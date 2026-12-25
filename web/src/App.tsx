@@ -266,7 +266,7 @@ export default function App() {
         <p className="modal-sub">Sign in with Google so your credit and your creations are saved to your account.</p>
         <button className="cta wide" onClick={() => signInWithGoogle().catch(e => setSyncNote(e.message))}><GoogleG /> Continue with Google</button>
       </div></div>}
-      <nav className="legal-links"><a href="/pricing" onClick={e => { e.preventDefault(); setPricing(true) }}>Pricing</a><a href="/privacy.html">Privacy</a><a href="/refunds.html">Refunds</a><a href="/terms.html">Terms</a><a href="/brand">Brand</a></nav>
+      <nav className="legal-links"><a href="/pricing" onClick={e => { e.preventDefault(); setPricing(true) }}>Pricing</a><a href="/guides">Guides</a><a href="/locations">Locations</a><a href="/privacy.html">Privacy</a><a href="/refunds.html">Refunds</a><a href="/terms.html">Terms</a><a href="/brand">Brand</a></nav>
     </div>
   )
 }

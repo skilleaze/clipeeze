@@ -3,3 +3,4 @@ Allow: /
 Disallow: /api/
 
 Sitemap: https://www.clipeazy.com/sitemap.xml
+Sitemap: https://www.clipeazy.com/sitemap-guides.xml

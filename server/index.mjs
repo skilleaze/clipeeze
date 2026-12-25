@@ -284,6 +284,18 @@ app.use("/api", (_req, res) => res.status(404).json({ error: "Not found" }));
 // and at /sketch/ on any domain for previews.
 const sketchDist = path.join(here, "..", "sketch", "dist");
 const SKETCH_HOSTS = (process.env.SKETCH_HOSTS || "sketcheaze.com,www.sketcheaze.com,sketch.liveeze.com").split(",").map(s => s.trim().toLowerCase()).filter(Boolean);
+// City and service pages (/city and /city/keyword), written by seo/build.mjs during the build
+const cityPages = root => {
+  const list = path.join(root, "city-pages.json");
+  const known = existsSync(list) ? new Set(JSON.parse(readFileSync(list, "utf8"))) : new Set();
+  return (req, res, next) => {
+    const p = req.path.length > 1 ? req.path.replace(/\/+$/, "") : req.path;
+    const guide = /^\/guides(\/[a-z0-9-]+)?$/.test(p) && existsSync(path.join(root, p + ".html"));
+    if (!known.has(p) && !guide) return next();
+    if (p !== req.path) return res.redirect(301, p);
+    res.sendFile(path.join(root, p + ".html"), { maxAge: "1h" });
+  };
+};
 const isSketchHost = req => SKETCH_HOSTS.includes((req.hostname || "").toLowerCase());
 // Google sign-in can only return to addresses on the auth allow-list (sketch.liveeze.com/** is).
 // Sign-ins started on another Sketcheaze address come back here and are sent on, with the one-time code,
@@ -301,12 +313,15 @@ if (existsSync(sketchDist)) {
   const sketchIndex = (_req, res) => res.sendFile(path.join(sketchDist, "index.html"));
   app.get(["/sketch", "/sketch/"], sketchIndex);
   app.use("/sketch", sketchStatic);
+  const sketchCities = cityPages(sketchDist);
+  app.use((req, res, next) => isSketchHost(req) ? sketchCities(req, res, next) : next());
   app.use((req, res, next) => isSketchHost(req) ? sketchStatic(req, res, next) : next());
   app.get(/.*/, (req, res, next) => isSketchHost(req) ? sketchIndex(req, res) : next());
 }
 
 const dist = path.join(here, "..", "web", "dist");
 if (existsSync(dist)) {
+  app.use(cityPages(dist));
   app.use(express.static(dist, { index: false, maxAge: "1h" }));
   app.get(["/brand", "/brand/"], (_req, res) => res.sendFile(path.join(dist, "brand", "index.html")));
   app.get(/.*/, (_req, res) => res.sendFile(path.join(dist, "index.html")));
