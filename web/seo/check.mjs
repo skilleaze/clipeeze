@@ -5,7 +5,7 @@ import { readFileSync, readdirSync, statSync, existsSync } from "node:fs";
 import path from "node:path";
 const dist = path.join(path.dirname(new URL(import.meta.url).pathname), "..", "dist");
 const files = [];
-const walk = d => { for (const f of readdirSync(d)) { const p = path.join(d, f); if (statSync(p).isDirectory()) { if (f !== "assets" && f !== "brand" && f !== "showcase") walk(p); } else if (f.endsWith(".html")) files.push(p); } };
+const walk = d => { for (const f of readdirSync(d)) { const p = path.join(d, f); if (statSync(p).isDirectory()) { if (f !== "assets" && f !== "brand" && f !== "showcase") walk(p); } else if (f.endsWith(".html") && !/^google[0-9a-f]+\.html$/.test(f)) files.push(p); } }; // Search Console verification files are not pages
 walk(dist);
 const known = new Set(JSON.parse(readFileSync(path.join(dist, "city-pages.json"), "utf8")));
 const route = f => "/" + path.relative(dist, f).replace(/\\/g, "/").replace(/\.html$/, "").replace(/^index$/, "");

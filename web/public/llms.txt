@@ -1,6 +1,6 @@
 # Clipeazy
 
-> Clipeazy is an online AI studio for video, images, posters, motion graphics, talking avatars, voiceovers, music and reel editing. It runs in the browser, uses monthly plans with credits, and is part of The Eaze Group.
+> Clipeazy is an online AI studio for video, images, posters, motion graphics, talking avatars, voiceovers, music and reel editing. It runs in the browser, uses monthly plans with credits (Starter 19, Creator 49, Pro 99 and Studio 249 US dollars a month), and is part of The Eaze Group.
 
 ## Main pages
 - [Studio](https://www.clipeazy.com/): make videos, images, avatars, audio and designs

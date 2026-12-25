@@ -1,6 +1,7 @@
 # Clipeazy SEO autopilot log
 
 ## Needs Muneez
+- /brand page (public, in sitemap.xml) still says "Always show the price before generating, in plain dollars" and "Bring your own key and pay only what the model costs". Prices are now hidden, so AI tools may repeat a wrong claim. Reply with new wording, or say "yes, drop those two lines" and the autopilot will change them.
 - Bing Webmaster Tools: not signed in. Open bing.com/webmasters, sign in with Google (muneezahmed.com@gmail.com), then "Import from Google Search Console". This creates a Bing account, so it waits for Muneez.
 - Business listings: approve the list and text in seo/LISTINGS.md before anything is created.
 - Social: Clipeazy has no social accounts in Posteeze or Metricool yet. Decide which accounts to create and connect, and approve seo/SOCIAL-WEEK-1.md.
@@ -25,3 +26,6 @@
 - 2026-12-26 setup: published WAVE 1 (8 cities x 12 services, 117 city pages), 3 First guides, /about, llms.txt, robots.txt for AI crawlers, direct answers on every service page. SEO check passed on 126 pages. All live pages answer 200.
 - 2026-12-26 setup: Search Console verified (HTML file googlef8a61d87548dca46.html, never delete it). sitemap.xml (7) and sitemap-cities.xml (117) read OK. Home page indexing requested; others hit the daily quota. IndexNow accepted 121 addresses (202).
 - 2026-12-26 setup: no existing listings found. Bing not done (needs sign in). Daily task "Clipeazy SEO autopilot" created for 06:25 Dubai.
+- 2026-12-26 Sat (AI search): health check OK (all key pages and sitemaps 200). SEO check was failing on the Search Console file googlef8a61d87548dca46.html (not a page); check.mjs now skips google*.html, file kept. Check passed on 126 pages.
+- 2026-12-26 Sat: added a direct answer "How much does Clipeazy cost?" to /about (text and FAQ data) and plan prices to llms.txt, from the live /api/billing/plans (19/49/99/249 USD). Facts on /about, llms.txt and Organization data match. /brand style guide contradicts the hidden-prices rule: flagged under Needs Muneez, not changed.
+- 2026-12-26 Sat: listing follow-up not possible, none created yet (seo/LISTINGS.md still waits for approval). 2 pages changed.
