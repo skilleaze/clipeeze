@@ -9,7 +9,7 @@ let config: Config = { billing: false }
 export async function loadConfig(): Promise<Config> {
   try {
     const r = await fetch('/api/config'); config = await r.json()
-    if (config.supabaseUrl && config.supabaseKey && !sb) sb = createClient(config.supabaseUrl, config.supabaseKey, { auth: { flowType: 'pkce', persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } })
+    if (config.supabaseUrl && config.supabaseKey && !sb) sb = createClient(config.supabaseUrl, config.supabaseKey, { auth: { flowType: 'pkce', persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, storage: authStorage } })
   } catch { /* offline: the app still works for viewing and exports */ }
   return config
 }
@@ -17,9 +17,20 @@ export const signInReady = () => !!sb
 export const supabase = () => sb
 export async function currentUser(): Promise<User | null> { if (!sb) return null; const { data } = await sb.auth.getSession(); return data.session?.user ?? null }
 export function onAuth(cb: (u: User | null) => void) { if (!sb) return () => {}; const { data } = sb.auth.onAuthStateChange((_e, s) => cb(s?.user ?? null)); return () => data.subscription.unsubscribe() }
+// Sign-in keys must never be lost: if the browser's storage is full, keep them for this tab instead.
+const authStorage = {
+  getItem: (k: string) => { try { return localStorage.getItem(k) ?? sessionStorage.getItem(k) } catch { return sessionStorage.getItem(k) } },
+  setItem: (k: string, v: string) => { try { localStorage.setItem(k, v); sessionStorage.removeItem(k) } catch { try { sessionStorage.setItem(k, v) } catch { /* nothing more we can do */ } } },
+  removeItem: (k: string) => { try { localStorage.removeItem(k) } catch { /* ignore */ } try { sessionStorage.removeItem(k) } catch { /* ignore */ } },
+}
+// Google may only send people back to addresses on the sign-in allow-list. Other Sketcheaze addresses
+// go round through sketch.liveeze.com/auth-return, which hands the code straight back to where the sign-in began.
+const SIGNIN_HOME = 'https://sketch.liveeze.com'
 export async function signIn() {
   if (!sb) throw new Error('Sign-in is not available right now.')
-  const back = window.location.origin + window.location.pathname
+  const here = window.location.origin + window.location.pathname
+  const direct = window.location.origin === SIGNIN_HOME || /^(localhost|127\.0\.0\.1)$/.test(window.location.hostname) || /(^|\.)clipeazy\.com$/.test(window.location.hostname)
+  const back = direct ? here : `${SIGNIN_HOME}/auth-return?to=${encodeURIComponent(here)}`
   const { error } = await sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: back } })
   if (error) throw error
 }

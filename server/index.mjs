@@ -285,6 +285,17 @@ app.use("/api", (_req, res) => res.status(404).json({ error: "Not found" }));
 const sketchDist = path.join(here, "..", "sketch", "dist");
 const SKETCH_HOSTS = (process.env.SKETCH_HOSTS || "sketcheaze.com,www.sketcheaze.com,sketch.liveeze.com").split(",").map(s => s.trim().toLowerCase()).filter(Boolean);
 const isSketchHost = req => SKETCH_HOSTS.includes((req.hostname || "").toLowerCase());
+// Google sign-in can only return to addresses on the auth allow-list (sketch.liveeze.com/** is).
+// Sign-ins started on another Sketcheaze address come back here and are sent on, with the one-time code,
+// to the address they started from, where the browser holds the matching PKCE key.
+const SIGNIN_TARGETS = new Set(SKETCH_HOSTS.map(h => `https://${h}`));
+app.get("/auth-return", (req, res) => {
+  let to;
+  try { to = new URL(String(req.query.to || "")); } catch { to = null; }
+  if (!to || !SIGNIN_TARGETS.has(to.origin)) return res.redirect(302, "/");
+  for (const k of ["code", "error", "error_code", "error_description"]) if (req.query[k]) to.searchParams.set(k, String(req.query[k]).slice(0, 500));
+  res.set("Cache-Control", "no-store").redirect(302, to.toString());
+});
 if (existsSync(sketchDist)) {
   const sketchStatic = express.static(sketchDist, { index: false, maxAge: "1h" });
   const sketchIndex = (_req, res) => res.sendFile(path.join(sketchDist, "index.html"));

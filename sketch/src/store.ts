@@ -11,15 +11,55 @@ export interface ProjectMeta { id: string; name: string; thumb?: string; updated
 const INDEX = 'sketcheaze.projects', KEY = (id: string) => `sketcheaze.p.${id}`
 export const newId = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4)
 
-export function listProjects(): ProjectMeta[] {
-  try { return (JSON.parse(localStorage.getItem(INDEX) || '[]') as ProjectMeta[]).sort((a, b) => b.updatedAt - a.updatedAt) } catch { return [] }
+// Projects live in IndexedDB (hundreds of MB), with a copy in memory so reads stay instant.
+// Older versions kept them in localStorage, which holds only ~5 MB: once full, projects stopped saving
+// and even the sign-in key could not be stored. initStore() moves them across once and frees that space.
+const DB = 'sketcheaze', STORE = 'projects'
+const mem = new Map<string, Project>()
+let index: ProjectMeta[] = []
+let db: IDBDatabase | null = null
+const metaOf = (p: Project): ProjectMeta => ({ id: p.id, name: p.name, thumb: p.thumb, updatedAt: p.updatedAt, rooms: p.building?.rooms.length ?? 0 })
+const sortIndex = () => { index.sort((a, b) => b.updatedAt - a.updatedAt) }
+function openDb(): Promise<IDBDatabase | null> {
+  return new Promise(res => {
+    try {
+      const r = indexedDB.open(DB, 1)
+      r.onupgradeneeded = () => { if (!r.result.objectStoreNames.contains(STORE)) r.result.createObjectStore(STORE, { keyPath: 'id' }) }
+      r.onsuccess = () => res(r.result); r.onerror = () => res(null); r.onblocked = () => res(null)
+    } catch { res(null) }
+  })
 }
+const tx = (mode: IDBTransactionMode) => db!.transaction(STORE, mode).objectStore(STORE)
+const idbPut = (p: Project) => new Promise<void>((res, rej) => { if (!db) return rej(new Error('no db')); const r = tx('readwrite').put(p); r.onsuccess = () => res(); r.onerror = () => rej(r.error) })
+const idbDelete = (id: string) => { if (db) try { tx('readwrite').delete(id) } catch { /* ignore */ } }
+
+/** Loads every project into memory and moves any left in localStorage into IndexedDB. Call once before rendering. */
+export async function initStore() {
+  db = await openDb()
+  if (db) {
+    const all = await new Promise<Project[]>(res => { const r = tx('readonly').getAll(); r.onsuccess = () => res(r.result as Project[]); r.onerror = () => res([]) })
+    for (const p of all) mem.set(p.id, p)
+  }
+  // Migrate (and keep any newer copy) from localStorage.
+  let old: ProjectMeta[] = []
+  try { old = JSON.parse(localStorage.getItem(INDEX) || '[]') } catch { old = [] }
+  for (const m of old) {
+    let p: Project | null = null
+    try { p = JSON.parse(localStorage.getItem(KEY(m.id)) || 'null') } catch { p = null }
+    if (!p) continue
+    const have = mem.get(p.id)
+    if (!have || (p.updatedAt ?? 0) > (have.updatedAt ?? 0)) mem.set(p.id, p)
+    if (db) { try { await idbPut(mem.get(p.id)!); localStorage.removeItem(KEY(m.id)) } catch { /* keep it in localStorage */ } }
+  }
+  if (db && old.length && old.every(m => !localStorage.getItem(KEY(m.id)))) localStorage.removeItem(INDEX)
+  index = [...mem.values()].map(metaOf); sortIndex()
+}
+
+export function listProjects(): ProjectMeta[] { return [...index] }
 export function loadProject(id: string): Project | null {
-  try {
-    const p = JSON.parse(localStorage.getItem(KEY(id)) || 'null') as Project | null
-    if (!p) return null
-    return { ...p, building: p.building ? normalize(p.building) : null, versions: (p.versions || []).map(normalize), messages: p.messages || [] }
-  } catch { return null }
+  const p = mem.get(id)
+  if (!p) return null
+  try { return { ...structuredClone(p), building: p.building ? normalize(p.building) : null, versions: (p.versions || []).map(normalize), messages: p.messages || [] } } catch { return null }
 }
 // Called after every save and delete, so a signed-in user's account stays up to date.
 let hooks: { save?: (p: Project) => void; remove?: (id: string) => void } = {}
@@ -31,21 +71,24 @@ export function slimProject(p: Project): Project {
 export function saveProject(p: Project, opts: { sync?: boolean } = {}) {
   const slim = slimProject(p)
   if (opts.sync !== false) hooks.save?.(slim)
-  const meta: ProjectMeta = { id: p.id, name: p.name, thumb: p.thumb, updatedAt: p.updatedAt, rooms: p.building?.rooms.length ?? 0 }
-  const write = () => {
-    localStorage.setItem(KEY(p.id), JSON.stringify(slim))
-    localStorage.setItem(INDEX, JSON.stringify([meta, ...listProjects().filter(x => x.id !== p.id)]))
-  }
-  try { write() } catch {
-    // Storage full: drop chat pictures and older versions, then try again.
-    slim.messages = slim.messages.map(m => ({ ...m, images: undefined })); slim.versions = slim.versions.slice(-5); slim.customViews = (slim.customViews ?? []).map(v => ({ ...v, image: undefined }))
-    try { write() } catch { /* still full; the project stays open in memory */ }
+  mem.set(p.id, slim)
+  index = [metaOf(slim), ...index.filter(x => x.id !== p.id)]; sortIndex()
+  if (db) idbPut(slim).catch(() => fallback(slim))
+  else fallback(slim)
+}
+/** Without IndexedDB (rare: some private windows), fall back to localStorage, dropping pictures if it is full. */
+function fallback(slim: Project) {
+  const write = (x: Project) => { localStorage.setItem(KEY(x.id), JSON.stringify(x)); localStorage.setItem(INDEX, JSON.stringify(index)) }
+  try { write(slim) } catch {
+    const lean = { ...slim, messages: slim.messages.map(m => ({ ...m, images: undefined })), versions: slim.versions.slice(-5), customViews: (slim.customViews ?? []).map(v => ({ ...v, image: undefined })) }
+    try { write(lean) } catch { /* still full; the project stays open in memory */ }
   }
 }
 export function deleteProject(id: string, opts: { sync?: boolean } = {}) {
   if (opts.sync !== false) hooks.remove?.(id)
-  localStorage.removeItem(KEY(id))
-  localStorage.setItem(INDEX, JSON.stringify(listProjects().filter(x => x.id !== id)))
+  mem.delete(id); index = index.filter(x => x.id !== id)
+  idbDelete(id)
+  try { localStorage.removeItem(KEY(id)); if (!db) localStorage.setItem(INDEX, JSON.stringify(index)) } catch { /* ignore */ }
 }
 
 /** Gives a saved project a name the user chose (the AI will not rename it after this). */
