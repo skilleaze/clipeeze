@@ -30,5 +30,5 @@
 - 2026-12-26 setup: no existing listings found. Bing not done (needs sign in). Daily task "Clipeazy SEO autopilot" created for 06:25 Dubai.
 - 2026-12-26 Sat (AI search): health check OK (all key pages and sitemaps 200). SEO check was failing on the Search Console file googlef8a61d87548dca46.html (not a page); check.mjs now skips google*.html, file kept. Check passed on 126 pages.
 - 2026-12-26 Sat: added a direct answer "How much does Clipeazy cost?" to /about (text and FAQ data) and plan prices to llms.txt, from the live /api/billing/plans (19/49/99/249 USD). Facts on /about, llms.txt and Organization data match. /brand style guide contradicts the hidden-prices rule: flagged under Needs Muneez, not changed.
-- 2026-12-26 Sat: listing follow-up not possible, none created yet (seo/LISTINGS.md still waits for approval). 2 pages changed.
+- 2026-12-26 Sat: listing follow-up not possible, none created yet (seo/LISTINGS.md still waits for approval). 2 pages changed. IndexNow sent for /about and /llms.txt (200) before the price revert; the revert needs no resend, the next crawl picks it up.
 - 2026-12-26 setup review: test run worked (clone, build, check, push, log). Its price answer on /about and llms.txt was taken back out, because prices need Muneez's yes. Its check.mjs fix for the Search Console file stays.
