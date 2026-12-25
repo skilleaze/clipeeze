@@ -107,12 +107,13 @@ export function captureViews(b: Building, views: View[], w = 1536, h = 864, ligh
 }
 
 export const STYLES = [
-  { id: 'modern', label: 'Modern minimal', text: 'modern minimal style, white and warm grey, light oak wood, large format porcelain floors, clean lines' },
-  { id: 'luxury', label: 'Luxury Gulf villa', text: 'luxury contemporary Gulf villa style, beige limestone, marble floors, bronze accents, elegant lighting, rich textiles' },
-  { id: 'scandi', label: 'Scandinavian', text: 'Scandinavian style, pale wood, white walls, soft textiles, plants, airy and bright' },
-  { id: 'warm', label: 'Warm wood', text: 'warm natural style, walnut wood, travertine, linen, earthy tones, soft indirect lighting' },
-  { id: 'industrial', label: 'Industrial', text: 'industrial loft style, exposed concrete, black steel, leather, Edison lighting' },
-  { id: 'night', label: 'Evening light', text: 'at dusk with warm interior lights on, blue hour sky' },
+  { id: 'luxury', label: 'Luxury villa', text: 'ultra-luxury contemporary villa interior and architecture: book-matched Calacatta marble, polished stone floors, walnut and champagne-bronze details, cove-lit gypsum ceilings with warm hidden LED, statement crystal chandeliers, velvet and boucle upholstery, silk curtains, layered warm lighting, curated art and decor' },
+  { id: 'penthouse', label: 'Penthouse', text: 'high-end penthouse style: floor-to-ceiling glazing, dark nero marble and smoked oak, brushed brass, sculptural designer furniture, linear LED coves, dramatic warm accent lighting, city-view mood' },
+  { id: 'hotel', label: 'Five-star hotel', text: 'five-star hotel suite and lobby style: warm ivory and taupe palette, fluted wood wall panels, marble inlay floors, tray ceilings with gold trims, plush carpets, tailored upholstery, sconces and table lamps glowing' },
+  { id: 'classic', label: 'Classic palace', text: 'neoclassical luxury: moulded wall panels with gold leaf trims, coffered and domed ceilings, crystal chandeliers, marble floors with inlays, damask and velvet, carved furniture' },
+  { id: 'modern', label: 'Modern minimal', text: 'refined modern minimal luxury: white and warm grey, light oak, large-format porcelain, seamless cove lighting, clean lines, designer furniture' },
+  { id: 'warm', label: 'Warm wood', text: 'warm natural luxury: walnut wood, travertine, linen and boucle, earthy tones, soft indirect lighting' },
+  { id: 'night', label: 'Evening light', text: 'ultra-luxury interior at dusk with every warm light on: chandeliers, coves and lamps glowing, blue hour sky' },
 ]
 export const RENDER_MODELS = [
   { id: 'google-4-3', label: 'High quality · 2K', tier: '2K', note: 'Nano Banana 2 · keeps the layout best' },
@@ -132,9 +133,9 @@ export function renderPrompt(b: Building, v: View, style: string, withOriginal =
     'GEOMETRY IS FIXED: keep exactly the same camera position, lens and framing, and exactly the same architecture: the same number of floors, the same walls, roof shape, gables, columns, arches, balconies, railings, stairs, every door and window in the same place and size, and the same furniture layout. Do not add, remove, move or resize anything; do not add floors, windows or rooms. Only make it real.',
     withOriginal ? 'Image 2 is the user\'s original photo of the real design: match its facade materials, colours, textures and finishes wherever they are visible, while keeping the geometry of image 1.' : '',
     v.ortho ? 'Keep it a straight orthographic elevation with no perspective, every vertical and horizontal line straight, the building centred, a soft daylight and a light, clean background.' : '',
-    `Materials and light: physically based materials (real stone, plaster, timber grain, brushed metal, reflective glass with subtle reflections, marble veining, fabric texture), global illumination, soft area-light shadows, ambient occlusion in corners, correct scale of every texture. Style: ${style || 'modern, tasteful, high-end finishes'}.`,
+    `Materials and light: physically based materials (real stone, plaster, timber grain, brushed metal, reflective glass with subtle reflections, marble veining, fabric texture), global illumination, soft area-light shadows, ambient occlusion in corners, correct scale of every texture. Style: ${style || STYLES[0].text}. Every surface must look expensive and finished: no plain or builder-grade surfaces, crisp joinery, perfect stone veining, premium fabrics.`,
     inside
-      ? `Interior photography: ${night ? 'warm interior lighting on, lamps and downlights glowing, dark blue sky outside the windows' : 'soft natural daylight from the windows balanced with warm accent lighting'}, styled like a premium interior design magazine: tasteful decor, cushions, throws, books, plants and art where they fit, no clutter.`
+      ? `Interior photography: ${night ? 'warm interior lighting on, lamps and downlights glowing, dark blue sky outside the windows' : 'soft natural daylight from the windows balanced with warm accent lighting'}, styled like a luxury interior design magazine cover (Architectural Digest level): designer decor, cushions, throws, coffee-table books, orchids and plants, sculptures and art where they fit, glowing cove lighting and chandeliers, no clutter.`
       : `Exterior photography: ${night ? 'blue-hour sky, warm light glowing from every window and the garden lights' : 'clear sky with soft clouds, late-morning sun'}, manicured landscaping and paving matching the model, two-point perspective with vertical lines kept vertical.`,
     'Sharp, high dynamic range, natural colours, realistic depth of field only where a photographer would use it. No people, no text, no watermark, no borders.',
   ].filter(Boolean).join(' ')

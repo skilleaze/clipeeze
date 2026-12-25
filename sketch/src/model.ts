@@ -24,7 +24,21 @@ export interface Opening {
   /** Vertical glazing bars and a horizontal bar, for realistic windows. */
   mullions?: number; transom?: boolean
 }
-export interface Room { id: string; level: string; name: string; polygon: Pt[]; floor?: string; finish?: Finish; wall?: string }
+export const CEILING_STYLES = ['flat', 'cove', 'tray', 'coffered', 'beams', 'panel', 'dome'] as const
+export type CeilingStyle = typeof CEILING_STYLES[number]
+/** Designed ceiling: a dropped gypsum border with hidden LED (cove), stepped trays, coffers, beams or a framed feature panel. */
+export interface Ceiling {
+  style: CeilingStyle
+  /** How far the dropped part hangs below the slab (m). */
+  drop?: number
+  /** Width of the dropped border around the room (m). */
+  border?: number
+  /** Ceiling paint colour, and the finish/colour of the feature part (coffer beams, beams, inner panel, trims). */
+  color?: string; accent?: Finish; accentColor?: string
+  /** Hidden LED strips glowing in the coves. */
+  led?: boolean
+}
+export interface Room { id: string; level: string; name: string; polygon: Pt[]; floor?: string; finish?: Finish; wall?: string; ceiling?: Ceiling; skirting?: Finish; skirtingColor?: string }
 export interface Furniture { id: string; level: string; type: string; x: number; y: number; w: number; d: number; h?: number; rotation?: number; color?: string; finish?: Finish }
 export interface Roof { type: 'flat' | 'gable' | 'hip' | 'none'; pitch: number; overhang: number; ridge?: 'x' | 'y'; material?: string; outline?: Pt[] }
 export interface Materials { exteriorWall: string; interiorWall: string; floor: string; roof: string; frame: string; glass: string; door: string; ground: string }
@@ -120,7 +134,21 @@ export function normalize(input: unknown): Building {
   for (const r of (Array.isArray(m.rooms) ? m.rooms : []).slice(0, 300)) {
     const poly = (Array.isArray(r?.polygon) ? r.polygon : []).map(pt).filter(Boolean) as Pt[]
     if (poly.length < 3) continue
-    rooms.push({ id: uid(r?.id, 'R'), level: lvl(r?.level), name: str(r?.name, 'Room'), polygon: poly, floor: r?.floor ? color(r.floor, '') || undefined : undefined, finish: finish(r?.finish), wall: r?.wall ? color(r.wall, '') || undefined : undefined })
+    const room: Room = { id: uid(r?.id, 'R'), level: lvl(r?.level), name: str(r?.name, 'Room'), polygon: poly, floor: r?.floor ? color(r.floor, '') || undefined : undefined, finish: finish(r?.finish), wall: r?.wall ? color(r.wall, '') || undefined : undefined }
+    const c = typeof r?.ceiling === 'string' ? { style: r.ceiling } : r?.ceiling
+    if (c && CEILING_STYLES.includes(c.style)) {
+      const ce: Ceiling = { style: c.style }
+      if (c.drop != null) ce.drop = round(num(c.drop, 0.3, 0.05, 1.2))
+      if (c.border != null) ce.border = round(num(c.border, 0.6, 0.2, 3))
+      if (c.color) { const v = color(c.color, ''); if (v) ce.color = v }
+      const af = finish(c.accent); if (af) ce.accent = af
+      if (c.accentColor) { const v = color(c.accentColor, ''); if (v) ce.accentColor = v }
+      if (c.led != null) ce.led = !!c.led
+      room.ceiling = ce
+    }
+    const sk = finish(r?.skirting); if (sk) room.skirting = sk
+    if (r?.skirtingColor) { const v = color(r.skirtingColor, ''); if (v) room.skirtingColor = v }
+    rooms.push(room)
   }
   const furniture: Furniture[] = []
   for (const f of (Array.isArray(m.furniture) ? m.furniture : []).slice(0, 1000)) {
@@ -313,6 +341,33 @@ export function netPolygon(b: Building, room: Room): Pt[] {
     if (Math.abs(den) < 1e-6) { out.push(l2.p); continue }
     const s = ((l2.p[0] - l1.p[0]) * l2.d[1] - (l2.p[1] - l1.p[1]) * l2.d[0]) / den
     out.push([l1.p[0] + l1.d[0] * s, l1.p[1] + l1.d[1] * s])
+  }
+  return out
+}
+
+/** Moves every edge of a counter-clockwise polygon inward by d. Returns null if the polygon is too small for that. */
+export function insetPolygon(p: Pt[], d: number): Pt[] | null {
+  const poly = polygonArea(p) < 0 ? [...p].reverse() : p, n = poly.length
+  if (n < 3) return null
+  const lines = poly.map((a, i) => {
+    const c = poly[(i + 1) % n], len = Math.hypot(c[0] - a[0], c[1] - a[1]) || 1
+    const dir: Pt = [(c[0] - a[0]) / len, (c[1] - a[1]) / len]
+    return { p: [a[0] - dir[1] * d, a[1] + dir[0] * d] as Pt, d: dir }
+  })
+  const out: Pt[] = []
+  for (let i = 0; i < n; i++) {
+    const l1 = lines[(i + n - 1) % n], l2 = lines[i]
+    const den = l1.d[0] * l2.d[1] - l1.d[1] * l2.d[0]
+    if (Math.abs(den) < 1e-6) { out.push(l2.p); continue }
+    const s = ((l2.p[0] - l1.p[0]) * l2.d[1] - (l2.p[1] - l1.p[1]) * l2.d[0]) / den
+    out.push([l1.p[0] + l1.d[0] * s, l1.p[1] + l1.d[1] * s])
+  }
+  // Reject flipped or collapsed results: every inset point must lie inside the original, and the edges keep their direction.
+  const a0 = polygonArea(poly), a1 = polygonArea(out)
+  if (a1 <= 0.25 || a1 >= a0) return null
+  for (let i = 0; i < n; i++) {
+    const a = out[i], c = out[(i + 1) % n], e: Pt = [c[0] - a[0], c[1] - a[1]]
+    if (e[0] * lines[i].d[0] + e[1] * lines[i].d[1] < 0.05) return null
   }
   return out
 }

@@ -6,6 +6,7 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 import type { Building, Finish, Furniture, Pt } from './model'
 import { levelOf, pointInPolygon } from './model'
 import { finishMaterial } from './finishes'
+import { downlightZone } from './ceilings3d'
 
 const roundCache = new Map<string, THREE.BufferGeometry>()
 
@@ -140,7 +141,7 @@ export function buildFurniture(b: Building, f: Furniture, lights: { p: THREE.Vec
   } else if (/tv|media/.test(t)) {
     B(-hw, -hd, hw, hd, 0.12, 0.5, woodM, 0.01)
     B(-hw - 0.3, hd - 0.03, hw + 0.3, hd, 0, Math.min(2.6, lv.height - 0.1), M('wood', '#8a6a4c'))
-    const tw = Math.min(1.9, f.w * 0.85); B(-tw / 2, hd - 0.07, tw / 2, hd - 0.03, 0.85, 0.85 + tw * 0.5625, M('glass', '#0d0f12'))
+    const tw = Math.min(1.9, f.w * 0.85); B(-tw / 2, hd - 0.07, tw / 2, hd - 0.03, 0.85, 0.85 + tw * 0.5625, M('lacquer', '#0b0c0e'))
   } else if (/fireplace/.test(t)) {
     B(-hw, -hd, hw, hd, 0, 1.0, stoneM); B(-hw * 0.6, -hd - 0.01, hw * 0.6, -hd, 0.2, 0.6, M('led', '#ff9b4a')); glow(0, -hd - 0.2, 0.4, 'fire')
   } else if (/floor lamp|lamp/.test(t)) {
@@ -183,16 +184,27 @@ export function downlights(b: Building, levelIds: Set<string>, root: THREE.Group
   const lights: { p: THREE.Vector3; kind: string }[] = root.userData.lights ?? (root.userData.lights = [])
   const geo = new THREE.CylinderGeometry(0.06, 0.06, 0.01, 16); geo.userData.shared = true
   const mat = finishMaterial('led', '#fff6e8')
-  for (const r of b.rooms.filter(r => levelIds.has(r.level))) {
-    const lv = levelOf(b, r.level), xs = r.polygon.map(p => p[0]), ys = r.polygon.map(p => p[1])
-    const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys)
-    const nx = Math.max(1, Math.round((x1 - x0) / 1.6)), ny = Math.max(1, Math.round((y1 - y0) / 1.6))
+  for (const r of b.rooms.filter(r => levelIds.has(r.level) && r.ceiling?.style !== 'coffered' && r.ceiling?.style !== 'beams')) {
+    const zone = downlightZone(b, r)
+    const spots: Pt[] = []
+    if (zone.path) {
+      // Evenly along the dropped border, about every 1.3 m.
+      const p = zone.path
+      for (let i = 0; i < p.length; i++) {
+        const a = p[i], c = p[(i + 1) % p.length], L = Math.hypot(c[0] - a[0], c[1] - a[1]), n = Math.max(1, Math.round(L / 1.3))
+        for (let k = 0; k < n; k++) spots.push([a[0] + (c[0] - a[0]) * (k + 0.5) / n, a[1] + (c[1] - a[1]) * (k + 0.5) / n])
+      }
+    } else {
+      const xs = r.polygon.map(p => p[0]), ys = r.polygon.map(p => p[1])
+      const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys)
+      const nx = Math.max(1, Math.round((x1 - x0) / 1.6)), ny = Math.max(1, Math.round((y1 - y0) / 1.6))
+      for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) spots.push([x0 + (x1 - x0) * (i + 0.5) / nx, y0 + (y1 - y0) * (j + 0.5) / ny])
+    }
     let k = 0
-    for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) {
-      const p: Pt = [x0 + (x1 - x0) * (i + 0.5) / nx, y0 + (y1 - y0) * (j + 0.5) / ny]
+    for (const p of spots) {
       if (!pointInPolygon(p, r.polygon)) continue
-      const m = new THREE.Mesh(geo, mat); m.position.set(p[0], lv.elevation + lv.height - 0.012, -p[1]); m.name = `Downlight ${r.name}`; root.add(m)
-      if (k++ % 2 === 0) lights.push({ p: new THREE.Vector3(p[0], lv.elevation + lv.height - 0.2, -p[1]), kind: 'down' })
+      const m = new THREE.Mesh(geo, mat); m.position.set(p[0], zone.z - 0.012, -p[1]); m.name = `Downlight ${r.name}`; root.add(m)
+      if (k++ % 2 === 0) lights.push({ p: new THREE.Vector3(p[0], zone.z - 0.2, -p[1]), kind: 'down' })
     }
   }
 }

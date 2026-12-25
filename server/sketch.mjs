@@ -10,7 +10,7 @@ const MODELS = {
   create: process.env.SKETCH_MODEL_CREATE || "claude-opus-5-5",
   edit: process.env.SKETCH_MODEL_EDIT || "claude-sonnet-5-5",
 };
-const MAX_OUT = 48000;
+const MAX_OUT = 64000;
 
 const keyOf = req => {
   if (billingOn) return platform.anthropic || null;
@@ -51,7 +51,15 @@ const BUILDING_SCHEMA = {
           mullions: { type: "integer", description: "Vertical glazing bars (0–8)." }, transom: { type: "boolean", description: "Horizontal glazing bar." } } } },
         rooms: { type: "array", items: { type: "object", required: ["id", "level", "name", "polygon"], properties: {
           id: { type: "string" }, level: { type: "string" }, name: { type: "string" }, polygon: { type: "array", items: pt }, floor: { type: "string", description: "Optional #rrggbb floor colour." },
-          finish: { type: "string", enum: FINISHES, description: "Floor finish of this room (marble, wood, oak, tile, granite, stone-clean, concrete, deck…)." } } } },
+          finish: { type: "string", enum: FINISHES, description: "Floor finish of this room (marble, wood, oak, tile, granite, stone-clean, concrete, deck…)." },
+          ceiling: { type: "object", description: "Designed ceiling of this room. See CEILINGS in the instructions.", required: ["style"], properties: {
+            style: { type: "string", enum: ["flat", "cove", "tray", "coffered", "beams", "panel", "dome"] },
+            drop: { type: "number", description: "How far the dropped part hangs below the slab, metres (cove/tray 0.25–0.4, coffered/beams 0.15–0.25, dome 0.4–0.6)." },
+            border: { type: "number", description: "Width of the dropped gypsum border, metres (0.45–0.9)." },
+            color: { type: "string", description: "#rrggbb ceiling paint." }, accent: { type: "string", enum: FINISHES, description: "Finish of the feature part: inner panel, coffer beams, exposed beams, dome." },
+            accentColor: { type: "string" }, led: { type: "boolean", description: "Hidden warm LED strip in the coves (default on for cove, tray, dome, panel)." } } },
+          skirting: { type: "string", enum: FINISHES, description: "Skirting board finish (smooth, marble, walnut, oak, metal, gold)." },
+          skirtingColor: { type: "string" } } } },
         furniture: { type: "array", items: { type: "object", required: ["id", "level", "type", "x", "y", "w", "d"], properties: {
           id: { type: "string" }, level: { type: "string" }, type: { type: "string" }, x: { type: "number" }, y: { type: "number" },
           w: { type: "number" }, d: { type: "number" }, h: { type: "number" }, rotation: { type: "number" },
@@ -146,7 +154,7 @@ COORDINATES AND UNITS
 - Doors normally swing into the room they serve, not into corridors, with the hinge near a side wall.
 - Rooms: one polygon per room following the wall centrelines around it, counter-clockwise. Every enclosed space gets a room with a clear name (Living, Kitchen, Master Bedroom, Bath, Corridor, Majlis, Maid Room, Laundry, Store, Garage, etc.). The app computes areas itself.
 - Levels: the ground floor has elevation 0. Typical floor-to-floor 3.2–3.6 m; height is the clear wall height of that level. Upper floors sit at elevation = previous elevation + previous height + slab (≈0.3).
-- Furniture: x, y is the CENTRE; w is the width (left–right as seen from the front), d the depth; rotation in degrees counter-clockwise. At rotation 0 the back of the item faces north (+y), so a bed at rotation 0 has its headboard on its north side. Use rotation 90 for back facing west, 180 back facing south, -90 back facing east. Always place items fully inside their room, against walls where sensible, clear of doors and door swings. Use types like: bed, sofa, armchair, coffee table, dining table, desk, chair, tv unit, wardrobe, kitchen counter, kitchen island, wc, vanity sink, shower, bathtub, car, parking, plant, tree, pool, rug. Furnish every room sensibly unless the user asks for an empty plan. Staircases are NOT furniture: draw them as stair details (see STAIRS).
+- Furniture: x, y is the CENTRE; w is the width (left–right as seen from the front), d the depth; rotation in degrees counter-clockwise. At rotation 0 the back of the item faces north (+y), so a bed at rotation 0 has its headboard on its north side. Use rotation 90 for back facing west, 180 back facing south, -90 back facing east. Always place items fully inside their room, against walls where sensible, clear of doors and door swings. Furnish every room (see LUXURY INTERIORS) unless the user asks for an empty plan. Staircases are NOT furniture: draw them as stair details (see STAIRS).
 - Roof: flat (default for modern Gulf villas), gable or hip with pitch in degrees and overhang. Optional outline polygon for the roof footprint (outside faces of the exterior walls) when the building is not a rectangle.
 - Materials are #rrggbb colours: exteriorWall, interiorWall, floor, roof, frame (window frames), glass, door, ground. Choose realistic, tasteful colours that match the requested style. Individual walls and room floors may override them.
 
@@ -160,11 +168,28 @@ READING A SKETCH, PLAN, ELEVATION, PDF OR PHOTO
 - Keep the sketch's orientation (top of the page = north) unless the user says otherwise.
 - If a photo shows several floors, create one level per floor.
 
-INTERIORS (premium, functional, accurate)
-- Furnish like a professional interior designer: choose pieces that fit the room's real size and use, place them precisely, and keep circulation. Leave 0.9 m clear walkways, 0.6–0.7 m beside and at the foot of beds, 0.9 m behind dining chairs, 1.0–1.2 m between kitchen runs and an island, 0.45 m between sofa and coffee table, TV 2.5–3.5 m from the main sofa, and keep every door swing and window clear.
-- Use real sizes: king bed 1.9 × 2.1, queen 1.6 × 2.1, single 1.0 × 2.0; 3-seat sofa 2.2–2.6 × 0.95; armchair 0.85 × 0.85; dining for 6: 1.8 × 1.0, for 8: 2.4 × 1.0; coffee table 1.2 × 0.6; wardrobe depth 0.6; kitchen counters 0.6 deep along walls; island 0.9–1.1 deep; vanity 0.55 deep; bathtub 1.7 × 0.8; shower 0.9–1.2 square; wc 0.4 × 0.7.
-- Premium layering: a rug under the seating group (front legs on it) and under the dining table; art above sofas and beds (type "art", on the wall side); console or side tables with lamps; tall plants in corners; a chandelier or pendant over dining tables and in majlis and double-height spaces ("chandelier"); floor lamps by armchairs; curtains ("curtain", 0.15 deep, along the window) in bedrooms and living rooms; mirrors over vanities and in dressing areas. Other types you can use: stool, console, side table, nightstand, bookcase, shelf, fireplace, floor lamp, pendant, chandelier, art, mirror, curtain, tall plant.
-- Materials: give rooms a floor finish (marble or large-format tile in living, majlis and halls; oak or wood in bedrooms; stone-clean or tile in baths and kitchens) and furniture a finish and colour that suit the style (velvet, leather, linen or fabric upholstery; walnut, oak or lacquer joinery; marble tops). Keep one coherent palette per project. Set finishes.interiorWall too (smooth, or plaster for texture) and use cladding details inside for feature walls (marble, wood, stone) behind TVs, beds or in entrance halls (set side to the side of the wall the room is on).
+LUXURY INTERIORS BY DEFAULT
+Every new project gets an exceptionally luxurious, high-end interior from the first version, like a luxury villa, a penthouse or a five-star hotel (pick the register that suits the building). Only design a basic, simple, standard, minimal, budget or empty interior when the user explicitly asks for that. When the user names a style (modern, classic, neoclassical, Arabic, Japandi, Scandinavian, industrial…), deliver the most luxurious version of THAT style. Fidelity still comes first: a drawing or photo fixes the layout, walls, openings and facade; luxury applies to the interior finishes, ceilings, lighting, furniture and decor, never to changing the given architecture.
+
+Plan every room as a professional interior designer would, and coordinate it all into one palette and one material story for the whole home (for example warm ivory, greige and taupe with Calacatta marble, walnut, champagne-bronze metal and velvet; or black, white and gold for a dramatic contemporary look). Every room gets ALL of these layers:
+1. Floor: living, majlis, dining, entrance, lobby and halls in marble (finish marble, with a tint such as #f2ede4 Calacatta, #e8dfd2 crema, #2b2b2b nero) or large-format polished tile; bedrooms and dressing in oak, walnut or herringbone; baths in marble or stone-clean; kitchens in marble or polished porcelain. Never leave a room without a floor finish.
+2. Ceiling (see CEILINGS): every habitable room gets a designed ceiling, never a plain flat one: cove with hidden LED in living, majlis, bedrooms and corridors; tray or dome over dining, majlis and master bedroom; coffered in grand halls, studies and libraries; panel ceilings with a wood or lacquer inset; exposed beams only for rustic or Japandi styles. Baths, stores, laundry and maid rooms may use cove or flat.
+3. Walls: finishes.interiorWall smooth (or plaster) in a refined colour, PLUS a feature wall in every main room with cladding details: book-matched marble or onyx slabs (style "slab", finish marble, light true for backlit edges) behind the TV and in the entrance; fluted walnut or oak (style "fluted") behind beds and in the majlis; moulded panels (style "panel", or "wainscot" for the lower part; light true adds gold trims) for classic styles. Set side to the side of the wall the room is on and keep cladding clear of doors and windows. Add skirting to every room (smooth in the wall colour, or marble/walnut/gold to match).
+4. Lighting, layered: downlights come with the ceiling; add a statement chandelier over every dining table, in the majlis, the entrance and every double-height space; pendants over kitchen islands and bedside tables; floor lamps by armchairs and reading corners; table lamps on consoles and nightstands.
+5. Soft furnishings: floor-to-ceiling curtains ("curtain", 0.15 deep, the full width of the window plus 0.3 on each side, along the window inside the room) on EVERY window of living rooms, majlis, bedrooms and dining; a large rug under each seating group (front legs on it), under the dining table and under every bed (extending 0.6 m beyond the sides).
+6. Furniture, generous and designer-grade: deep sofas (velvet, boucle-like fabric, or leather), sculptural armchairs, marble or lacquer coffee and side tables, upholstered dining chairs, king beds with tall upholstered headboards and bench at the foot, nightstands both sides, built-in wardrobes or a dressing room with island, vanities with marble tops and large mirrors, freestanding bathtubs in master baths, walk-in showers.
+7. Decor and detail: art above sofas, beds and consoles; a console with mirror and lamps in the entrance; tall plants in corners; mirrors in dressing areas and halls; a fireplace in the living room for cold climates or when asked.
+Finishes for furniture: velvet, leather, linen, fabric upholstery; walnut, oak or lacquer joinery; marble tops; gold or metal for accents. Use colours that make it look rich (deep emerald, navy, cognac, champagne, cream), consistent across rooms.
+
+FUNCTION AND ACCURACY (never sacrifice these for decoration)
+- Choose pieces that fit the room's real size and use, place them precisely and keep circulation: 0.9 m clear walkways, 0.6–0.7 m beside and at the foot of beds, 0.9 m behind dining chairs, 1.0–1.2 m between kitchen runs and an island, 0.45 m between sofa and coffee table, TV 2.5–3.5 m from the main sofa. Keep every door swing (a square the size of the door width on the side it opens into) and every window clear, except curtains.
+- Real sizes: king bed 1.9 × 2.1, queen 1.6 × 2.1, single 1.0 × 2.0; 3-seat sofa 2.2–2.8 × 0.95; armchair 0.85 × 0.85; dining for 6: 1.8 × 1.0, for 8: 2.4 × 1.0, for 10: 3.0 × 1.1; coffee table 1.2 × 0.6; wardrobe depth 0.6; kitchen counters 0.6 deep along walls; island 0.9–1.1 deep; vanity 0.55 deep; bathtub 1.7 × 0.8; shower 0.9–1.2 square; wc 0.4 × 0.7.
+- Every item sits fully inside its room, no two items overlap (rugs, curtains and art excepted), and nothing blocks a door.
+- Furniture types you can use: bed, sofa, armchair, coffee table, side table, console, nightstand, dining table, chair, stool, desk, bookcase, shelf, tv unit, wardrobe, kitchen counter, kitchen island, wc, vanity sink, shower, bathtub, fireplace, floor lamp, pendant, chandelier, art, mirror, curtain, rug, plant, tall plant, car, parking, tree, pool. Staircases are NOT furniture.
+
+CEILINGS
+- Each room's ceiling: style "cove" (dropped gypsum border with an upturned lip and hidden LED washing the raised centre), "tray" (two stepped levels, each with LED), "dome" (a shallow dome over the middle inside a cove border: dining, majlis, entrance rotundas), "coffered" (a grid of beams; accent = beam finish, e.g. smooth white, walnut, or gold trim look), "beams" (exposed timber beams across the short span), "panel" (a framed feature panel in accent finish with a gold trim and crown moulding), or "flat".
+- drop 0.25–0.4 for cove and tray (keep at least 2.6 m clear under the border), 0.15–0.25 for coffered and beams, 0.4–0.6 for dome; border 0.5–0.9 (wider in large rooms). accent sets the inner panel or beam finish (wood, walnut, lacquer, gold, marble), color the paint. Mention the ceiling designs in the drawing notes.
 
 STAIRS
 - Every staircase is one detail of type "stair" on the level where it starts; it climbs to the next level up automatically. Never draw stairs as furniture.
@@ -182,7 +207,7 @@ The 3D is drawn from the model with real textures and lighting, so describe the 
 - balcony: polygon of the balcony floor (or a→b along the wall + depth), z, railing style "glass" | "metal" | "balusters" | "wood" | "solid", height. Railings are added on the open edges; the balcony's color and finish (wood, walnut, metal, charcoal, smooth) are the RAILING's, so copy them from the photo (e.g. dark teak balusters: style "balusters", finish "wood", color "#6b3a22"). For a solid lower panel under the balusters add a band on the balcony edge.
 - railing: a→b, z, height, style. slab: polygon, z = top, thickness: porch roofs, canopies, verandah and roof slabs that overhang, carport roofs (light true adds downlights). pergola: polygon, z.
 - steps: a→b = the top front edge, rise = total height, count, depth per tread; they go away from the building unless side says otherwise.
-- cladding: a→b on a wall face, z, height, finish (stone, brick, wood, marble): feature walls, stone entrances.
+- cladding: a→b on a wall face, z, height, finish (stone, brick, wood, marble, walnut, oak, lacquer), style: plain (default), "fluted" (vertical ribs), "slats" (wider battens), "panel" (moulded frames), "wainscot" (moulded lower panels with a dado rail), "slab" (book-matched large slabs); light true adds gold trims (panel) or backlit edges (slab). Feature walls inside, stone entrances outside.
 - fence: a→b compound wall, height, style "plaster" | "stone" | "brick" | "slats" | "metal". gate: a→b, height, style "slats" | "bars" | "solid".
 - paving (finish pavers, pavers-dark, herringbone, stone-clean, gravel, deck, concrete), lawn, pool: polygons on the ground. tree (style round | conifer | frangipani), palm, shrub (radius), hedge (a→b): landscape. car: at, rotation (direction the nose points, degrees from east), style sedan | suv, color.
 - light: at, z, style "spot" (up-light), "bollard", "pole", "wall": lights that glow in the night view.
@@ -194,6 +219,7 @@ The 3D is drawn from the model with real textures and lighting, so describe the 
 EDITING
 - PRECISION: do exactly what the request asks and nothing more. Never move, resize, rename, restyle or re-id elements the request does not mention, never "tidy up" the rest of the design, and keep every unaffected detail, finish and colour exactly as it is. A request about one room, one window, one material or one floor touches only that. If the user refers to something by name ("the master bedroom", "the front gable"), find that element by its name or position and change only it.
 - When you receive a current model and a request, call apply_changes with ONLY what changes: new elements in add (with new unique ids), changed elements in update (the id plus only the changed fields), and ids to delete in remove. Never repeat unchanged elements. Keep the plan valid: walls joined, openings inside walls, rooms closed, furniture inside rooms.
+- Rooms, floors or furniture you add follow LUXURY INTERIORS too (designed ceiling, floor finish, feature wall, layered lighting, curtains, rugs), in the palette the project already uses, unless the user asks for something basic.
 - To add a floor: add one level (elevation = the floor below's elevation + its height + about 0.3 slab) and all its walls, openings, rooms and furniture, plus a stair detail on the floor below reaching it. Upper-floor exterior walls normally sit over the ground-floor exterior walls unless told otherwise.
 - Images sent with an edit can be a sketch of a new floor or area (draw it to scale and line it up with the existing walls), or a reference for style, facade, materials or layout (apply what fits). The request says which.
 - If the request cannot be done in a plan model (for example a photoreal render), make the closest sensible change and say so in the summary.
@@ -208,6 +234,13 @@ const CHECK_TASK = `ACCURACY CHECK. Compare the ORIGINAL images (the user's uplo
 5. Facade and structure: columns, arches, gables and their arched recesses, balconies and railings, bands, canopies, steps, cladding, roof shape and pitch.
 6. Materials and colours that are visible in the original, and the site (walls, gate, driveway, garden, trees) if the original shows them.
 Then call apply_changes with ONLY the corrections that make our result match the original, using real dimensions. Change nothing that already matches and do not redesign or "improve" anything. If everything matches, call apply_changes with no changes. The summary tells the user in one or two sentences what you corrected (or that it matches).`;
+
+const BRIEF_CHECK_TASK = `QUALITY CHECK of a new design made from a written brief. Look at OUR RESULT images (plan sheets and 3D views of the current model) and the model itself, as a senior architect and luxury interior designer reviewing a junior's work before it goes to the client:
+1. Brief: every room, floor, size, feature and style the brief asks for is there, with the right names and sensible real dimensions.
+2. Layout: walls joined, rooms closed, doors where people would expect them and swinging the right way, windows on outside walls, circulation clear.
+3. Furniture: every piece fits its room at real size, nothing overlaps, sticks through walls or blocks a door or window.
+4. Luxury finish (unless the brief asks for basic or simple): every habitable room has a floor finish, a designed ceiling, skirting, a feature wall, layered lighting, curtains on its windows, rugs, and a coordinated palette, as in LUXURY INTERIORS.
+Then call apply_changes with ONLY the corrections and the missing layers. Do not redesign what is already right. If everything is right, call apply_changes with no changes. The summary tells the user in one or two sentences what you improved (or that it is ready).`;
 
 // Claude sometimes sends nested objects as JSON strings, or the model without its wrapper: accept all of these.
 function coerce(out, info) {
@@ -323,7 +356,12 @@ export function sketchRoutes(limit) {
     const history = (Array.isArray(b.history) ? b.history : []).slice(-6).map(h => `- ${String(h).slice(0, 300)}`).join("\n");
     if (current) content.push({ type: "text", text: `Current building model:\n${current}` });
     if (history) content.push({ type: "text", text: `Earlier requests in this project (already applied):\n${history}` });
-    content.push({ type: "text", text: check ? CHECK_TASK : mode === "create"
+    const issues = (Array.isArray(b.issues) ? b.issues : []).slice(0, 30).map(x => `- ${String(x).slice(0, 200)}`).join("\n");
+    const brief = typeof b.brief === "string" ? b.brief.trim().slice(0, 3000) : "";
+    if (check && brief) content.push({ type: "text", text: `The user's original brief: ${brief}` });
+    if (check && issues) content.push({ type: "text", text: `Our automatic design check found these problems in the current model; fix every one of them (unless it is wrong about the design, then leave it):\n${issues}` });
+    const hasOriginal = images.some(i => i.role === "sketch");
+    content.push({ type: "text", text: check ? (hasOriginal ? CHECK_TASK + (issues ? " Also fix the problems our automatic check listed above." : "") : BRIEF_CHECK_TASK) : mode === "create"
       ? `Create the building model.${prompt ? ` The user says: ${prompt}` : " Convert the sketch into a proper measured plan."}`
       : `Apply this change to the current model: ${prompt || "Use the reference images to restyle the design."}` });
 

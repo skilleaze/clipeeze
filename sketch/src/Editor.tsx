@@ -7,11 +7,13 @@ import type { View as RView } from './renders'
 import type { Building } from './model'
 import { area, fmt, netPolygon, normalize, polygonArea, round, setWallLength, wallLength } from './model'
 import type { Message, Project } from './store'
-import { newId, saveProject } from './store'
+import { copyProject, newId, saveProject } from './store'
+import { SaveDialog } from './Projects'
 import PlanView from './PlanView'
 import View3D from './View3D'
 import type { View3DHandle } from './View3D'
 import { sheetSvg } from './sheet'
+import { designIssues } from './lint'
 import RenderPanel from './RenderPanel'
 
 export interface Start { sketch?: string; prompt?: string }
@@ -28,8 +30,8 @@ const SUGGESTIONS = [
   'Modern white villa with wood accents',
 ]
 
-export default function Editor({ initial, start, onSaved, onNeed, onCharged }: {
-  initial: Project; start?: Start; onSaved: () => void; onNeed: (code: string) => void; onCharged: () => void
+export default function Editor({ initial, start, signedIn, onSaved, onNeed, onCharged, onOpenCopy }: {
+  initial: Project; start?: Start; signedIn: boolean; onSaved: () => void; onNeed: (code: string) => void; onCharged: () => void; onOpenCopy: (p: Project) => void
 }) {
   const [p, setP] = useState<Project>(initial)
   const [redo, setRedo] = useState<Building[]>([])
@@ -45,6 +47,8 @@ export default function Editor({ initial, start, onSaved, onNeed, onCharged }: {
   const [menu, setMenu] = useState(false)
   const [sheet, setSheet] = useState(!initial.building)
   const [note, setNote] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [savedAt, setSavedAt] = useState<number | null>(initial.building ? initial.updatedAt : null)
   const view3d = useRef<View3DHandle>(null)
   const chat = useRef<HTMLDivElement>(null)
   const file = useRef<HTMLInputElement>(null)
@@ -52,7 +56,7 @@ export default function Editor({ initial, start, onSaved, onNeed, onCharged }: {
   const b = p.building
 
   // Save whenever the project changes.
-  useEffect(() => { if (p.building || p.messages.length) { saveProject(p); onSaved() } }, [p]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (p.building || p.messages.length) { saveProject(p); onSaved(); setSavedAt(Date.now()) } }, [p]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!menu) return
     const close = (e: PointerEvent) => { if (!(e.target as Element).closest?.('.dl')) setMenu(false) }
@@ -84,7 +88,7 @@ export default function Editor({ initial, start, onSaved, onNeed, onCharged }: {
 
   const say = (m: Omit<Message, 'id' | 'at'>) => setP(x => ({ ...x, messages: [...x.messages, { ...m, id: newId(), at: Date.now() }], updatedAt: Date.now() }))
   const commit = (next: Building, rename?: string) => {
-    setP(x => ({ ...x, building: next, versions: x.building ? [...x.versions, x.building].slice(-20) : x.versions, name: rename ?? x.name, updatedAt: Date.now() }))
+    setP(x => ({ ...x, building: x.named ? { ...next, name: x.name } : next, versions: x.building ? [...x.versions, x.building].slice(-20) : x.versions, name: x.named ? x.name : rename ?? x.name, updatedAt: Date.now() }))
     setRedo([])
   }
 
@@ -98,7 +102,7 @@ export default function Editor({ initial, start, onSaved, onNeed, onCharged }: {
       const history = p.messages.filter(m => m.role === 'user').map(m => m.text).slice(-6)
       const out = await draft({ prompt, images: images.map(({ role, data }) => ({ role, data })), building: sketch ? undefined : p.building ?? undefined, history }, s => setBusy(s), ctrl.signal)
       const next = normalize(out.building)
-      if (p.building) next.name = p.name
+      if (p.building || p.named) next.name = p.name
       if (!next.walls.length) throw new ApiError("Claude couldn't find any walls. Try a clearer, straight-on photo of the sketch.")
       const firstTime = !p.building
       commit(next, firstTime && next.name && next.name !== 'Untitled project' ? next.name : undefined)
@@ -106,11 +110,13 @@ export default function Editor({ initial, start, onSaved, onNeed, onCharged }: {
       if (firstTime) setTab('plan')
       onCharged()
       // Keep the originals, then check the model against them and fix any differences.
+      // Then check it (against the originals when there are any, otherwise against the brief) and fix what's wrong or missing.
       const originals = images.filter(i => i.role === 'sketch' || (firstTime && i.role === 'reference')).map(i => i.data).filter(d => d.length < 4_000_000)
-      if (firstTime && originals.length) {
-        const sources = await Promise.all(originals.slice(0, 3).map(d => shrinkImage(d, 1400)))
-        setP(x => ({ ...x, sources }))
-        await check(next, sources, ctrl.signal)
+      if (firstTime) {
+        const sources = originals.length ? await Promise.all(originals.slice(0, 3).map(d => shrinkImage(d, 1400))) : []
+        if (sources.length) setP(x => ({ ...x, sources }))
+        setP(x => ({ ...x, brief: prompt || x.brief }))
+        await check(next, sources, ctrl.signal, prompt)
       }
     } catch (e) {
       const err = e as ApiError
@@ -120,8 +126,8 @@ export default function Editor({ initial, start, onSaved, onNeed, onCharged }: {
   }
 
   /** Compares the model's own plan and 3D with the user's original upload and fixes every difference. */
-  async function check(model: Building, sources: string[], signal?: AbortSignal) {
-    say({ role: 'ai', text: 'Checking the model against your original…' })
+  async function check(model: Building, sources: string[], signal?: AbortSignal, brief = p.brief ?? '') {
+    say({ role: 'ai', text: sources.length ? 'Checking the model against your original…' : 'Checking the design: layout, sizes, finishes and every detail…' })
     setBusy(0)
     try {
       const levels = [...model.levels].sort((x, y) => x.elevation - y.elevation).slice(0, 3)
@@ -135,11 +141,12 @@ export default function Editor({ initial, start, onSaved, onNeed, onCharged }: {
       ]
       const shots = captureViews(model, views, 1280, 720, 'day', false)
       const result = [...plans, shots.front, shots.corner].filter(Boolean).map(data => ({ role: 'result' as const, data }))
-      const out = await draft({ prompt: 'CHECK', check: true, quality: 'best', building: model, images: [...sources.map(data => ({ role: 'sketch' as const, data })), ...result] }, s => setBusy(s), signal)
+      const issues = designIssues(model, brief)
+      const out = await draft({ prompt: 'CHECK', check: true, quality: 'best', building: model, brief, issues, images: [...sources.map(data => ({ role: 'sketch' as const, data })), ...result] }, s => setBusy(s), signal)
       const fixed = normalize(out.building)
       fixed.name = model.name
-      if (JSON.stringify(fixed) !== JSON.stringify(normalize(model)) && fixed.walls.length) { commit(fixed); say({ role: 'ai', text: out.summary || 'Corrected the model to match your original.', assumptions: out.assumptions }) }
-      else say({ role: 'ai', text: out.summary || 'Checked: the model matches your original.' })
+      if (JSON.stringify(fixed) !== JSON.stringify(normalize(model)) && fixed.walls.length) { commit(fixed); say({ role: 'ai', text: out.summary || (sources.length ? 'Corrected the model to match your original.' : 'Refined the design.'), assumptions: out.assumptions }) }
+      else say({ role: 'ai', text: out.summary || (sources.length ? 'Checked: the model matches your original.' : 'Checked: the design is ready.') })
       onCharged()
     } catch (e) {
       const err = e as ApiError
@@ -221,7 +228,9 @@ export default function Editor({ initial, start, onSaved, onNeed, onCharged }: {
         </button>
         <div className="convo">
         <div className="proj">
-          <input className="name" value={p.name} onChange={e => { const name = e.target.value.slice(0, 60); setP(x => ({ ...x, name, building: x.building ? { ...x.building, name } : x.building, updatedAt: Date.now() })) }} aria-label="Project name" />
+          <input className="name" value={p.name} onChange={e => { const name = e.target.value.slice(0, 60); setP(x => ({ ...x, name, named: true, building: x.building ? { ...x.building, name } : x.building, updatedAt: Date.now() })) }} aria-label="Project name" title="Click to rename" />
+          {savedAt && <span className="saved" title="Your work saves automatically">✓ Saved</span>}
+          <button className="primary sm save" onClick={() => setSaving(true)} disabled={!b && !p.messages.length}>Save</button>
         </div>
         <div className="chat" ref={chat}>
           {!p.messages.length && !b && (
@@ -246,7 +255,7 @@ export default function Editor({ initial, start, onSaved, onNeed, onCharged }: {
             </div>
           )}
         </div>
-        {b && busy === null && <div className="chips">{p.sources?.length ? <button className="chk" onClick={() => { setSheet(false); check(b, p.sources!) }}>✓ Check against my original</button> : null}{SUGGESTIONS.slice(0, 4).map(s => <button key={s} onClick={() => { setText(s); setSheet(false) }}>{s}</button>)}</div>}
+        {b && busy === null && <div className="chips"><button className="chk" onClick={() => { setSheet(false); check(b, p.sources ?? []) }}>{p.sources?.length ? '✓ Check against my original' : '✓ Check and refine the design'}</button>{SUGGESTIONS.slice(0, 4).map(s => <button key={s} onClick={() => { setText(s); setSheet(false) }}>{s}</button>)}</div>}
         </div>
         <div className="composer">
           {atts.length > 0 && <div className="atts">{atts.map(a => (
@@ -343,6 +352,9 @@ export default function Editor({ initial, start, onSaved, onNeed, onCharged }: {
         </div>
       </section>
       {note && <div className="toast" onClick={() => setNote('')}>{note}</div>}
+      {saving && <SaveDialog name={p.name} signedIn={signedIn} onClose={() => setSaving(false)}
+        onSave={name => { const n = name.trim().slice(0, 60); const next = { ...p, name: n, named: true, building: p.building ? { ...p.building, name: n } : p.building, updatedAt: Date.now() }; saveProject(next); setP(next); setSaving(false); setNote(`Saved “${n}” to ${signedIn ? 'your account' : 'this browser'}. Find it under My projects.`) }}
+        onCopy={name => { const c = copyProject(p, name); setSaving(false); onSaved(); onOpenCopy(c) }} />}
     </div>
   )
 }

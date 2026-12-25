@@ -60,7 +60,7 @@ export interface AiImage { role: 'sketch' | 'reference' | 'frame' | 'result'; da
 export interface AiResult { building: unknown; summary: string; assumptions: string[] }
 
 /** Sends a drafting request and waits for Claude to finish (polling the background job). */
-export async function draft(req: { prompt: string; images: AiImage[]; building?: unknown; history?: string[]; quality?: 'best'; check?: boolean }, onTick?: (s: number) => void, signal?: AbortSignal): Promise<AiResult> {
+export async function draft(req: { prompt: string; images: AiImage[]; building?: unknown; history?: string[]; quality?: 'best'; check?: boolean; brief?: string; issues?: string[] }, onTick?: (s: number) => void, signal?: AbortSignal): Promise<AiResult> {
   const { id } = await call<{ id: string }>('/api/sketch/ai', { method: 'POST', body: JSON.stringify(req) })
   const started = Date.now()
   for (;;) {

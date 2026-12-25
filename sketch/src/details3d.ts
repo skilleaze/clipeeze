@@ -256,7 +256,29 @@ export function buildDetails(b: Building, root: THREE.Group, levelIds: Set<strin
         const nearest = b.walls.filter(w => w.level === d.level).sort((w1, w2) => segDist(mid(d.a!, d.b!), w1.a, w1.b) - segDist(mid(d.a!, d.b!), w2.a, w2.b))[0]
         const off = nearest && segDist(mid(d.a!, d.b!), nearest.a, nearest.b) < 0.3 ? nearest.thickness / 2 : 0
         const m = frame(mid(d.a!, d.b!), z, dir, out)
-        g.add(lbox(m, -L / 2, L / 2, 0, d.height ?? levelOf(b, d.level).height - (d.z ?? 0), off, off + (d.thickness ?? 0.04), F(d, 'stone'), 'Cladding'))
+        const Hc = d.height ?? levelOf(b, d.level).height - (d.z ?? 0), T = d.thickness ?? 0.04, mat = F(d, 'stone'), st = d.style ?? ''
+        if (/flut|rib|slat/.test(st)) {
+          // Fluted or ribbed panelling: a backing board with rounded-looking vertical ribs.
+          g.add(lbox(m, -L / 2, L / 2, 0, Hc, off, off + 0.015, mat, 'Cladding'))
+          const pitch = /slat/.test(st) ? 0.09 : 0.045, w = pitch * 0.62, n = Math.max(1, Math.floor(L / pitch))
+          for (let i = 0; i < n; i++) { const u = -L / 2 + (i + 0.5) * L / n; g.add(lbox(m, u - w / 2, u + w / 2, 0, Hc, off + 0.015, off + 0.015 + Math.max(0.012, T - 0.015), mat, 'Flute')) }
+        } else if (/panel|mould|wainscot/.test(st)) {
+          // Classic moulded wall panels: a flat board with raised frames in a row (and a dado rail for wainscoting).
+          const half = /wainscot/.test(st) ? Math.min(1.1, Hc * 0.36) : Hc
+          g.add(lbox(m, -L / 2, L / 2, 0, half, off, off + 0.012, mat, 'Cladding'))
+          const n = Math.max(1, Math.round(L / 1.1)), gap = 0.12, pw = (L - gap * (n + 1)) / n
+          const trim = d.light ? finishMaterial('gold', '#b8925a') : mat
+          for (let i = 0; i < n; i++) {
+            const u0 = -L / 2 + gap + i * (pw + gap), u1 = u0 + pw, v0 = 0.18, v1 = half - (half < Hc ? 0.1 : 0.2)
+            for (const [a0, a1, b0, b1] of [[u0, u1, v0, v0 + 0.03], [u0, u1, v1 - 0.03, v1], [u0, u0 + 0.03, v0, v1], [u1 - 0.03, u1, v0, v1]]) g.add(lbox(m, a0, a1, b0, b1, off + 0.012, off + 0.03, trim, 'Moulding'))
+          }
+          if (half < Hc) g.add(lbox(m, -L / 2, L / 2, half - 0.05, half, off, off + 0.035, trim, 'Dado rail'))
+        } else if (/slab|book/.test(st)) {
+          // Large book-matched slabs (marble, onyx, stone) with fine joints, optionally backlit at the edges.
+          const n = Math.max(1, Math.round(L / 1.2)), rows = Math.max(1, Math.round(Hc / 2.4)), jt = 0.004
+          for (let i = 0; i < n; i++) for (let j = 0; j < rows; j++) g.add(lbox(m, -L / 2 + i * L / n + jt, -L / 2 + (i + 1) * L / n - jt, j * Hc / rows + jt, (j + 1) * Hc / rows - jt, off, off + T, mat, 'Slab'))
+          if (d.light) { const led = finishMaterial('led', '#fff2d6'); g.add(lbox(m, -L / 2, L / 2, Hc - 0.02, Hc, off, off + 0.01, led, 'Wall LED')); g.add(lbox(m, -L / 2, L / 2, 0, 0.02, off, off + 0.01, led, 'Wall LED')) }
+        } else g.add(lbox(m, -L / 2, L / 2, 0, Hc, off, off + T, mat, 'Cladding'))
         break
       }
       case 'fence': case 'hedge': {

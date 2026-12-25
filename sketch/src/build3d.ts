@@ -3,12 +3,13 @@
 import * as THREE from 'three'
 import type { Building, Opening, Pt, Wall } from './model'
 import { pointInPolygon } from './model'
-import { buildingBounds, isJoined, levelOf, netPolygon, wallDir, wallHeight, wallLength } from './model'
+import { buildingBounds, isJoined, levelOf, wallDir, wallHeight, wallLength } from './model'
 import { gaps, outsideSign } from './plan2d'
 import { finishMaterial, worldUVs } from './finishes'
 import { buildDetails, openingShape } from './details3d'
 import { stairPlan, stairVoids } from './stairs'
 import { buildFurniture, downlights } from './furniture3d'
+import { buildCeiling, buildSkirting } from './ceilings3d'
 import { DEFAULT_MATERIALS } from './model'
 
 export interface BuildOpts { roof?: boolean; furniture?: boolean; maxLevel?: number; ceilings?: boolean }
@@ -36,8 +37,6 @@ function planBox(c: Pt, dir: Pt, length: number, depth: number, z0: number, z1: 
   return m
 }
 
-const CEILING = new THREE.MeshStandardMaterial({ color: '#fbfaf7', roughness: 1, side: THREE.DoubleSide })
-CEILING.name = 'Ceiling'
 
 export interface WallSolid { a: Pt; b: Pt; t: number; level: string }
 
@@ -47,6 +46,7 @@ export function buildScene(b: Building, opts: BuildOpts = {}) {
   const M = b.materials
   const levels = [...b.levels].sort((x, y) => x.elevation - y.elevation).filter((_, i) => opts.maxLevel == null || i <= opts.maxLevel)
   const levelIds = new Set(levels.map(l => l.id))
+  root.userData.lights = []
 
   for (const w of b.walls.filter(w => levelIds.has(w.level))) root.add(buildWall(b, w, solids))
   // Openings for staircases: cut from the floor they arrive on and from the ceiling below.
@@ -62,16 +62,8 @@ export function buildScene(b: Building, opts: BuildOpts = {}) {
     floor.position.y = lv.elevation + 0.005
     floor.receiveShadow = true; floor.name = `Floor ${r.name}`
     root.add(floor)
-    if (opts.ceilings) {
-      const net = netPolygon(b, r)
-      const cs = new THREE.Shape(net.map(p => new THREE.Vector2(p[0], p[1])))
-      cs.holes.push(...holesIn(net, voidsBelow(r.level)))
-      const ceil = new THREE.Mesh(new THREE.ShapeGeometry(cs), CEILING)
-      ceil.geometry.rotateX(-Math.PI / 2)
-      ceil.position.y = lv.elevation + lv.height - 0.01
-      ceil.name = `Ceiling ${r.name}`
-      root.add(ceil)
-    }
+    if (opts.ceilings) buildCeiling(b, r, root, root.userData.lights, voidsBelow(r.level))
+    if (r.skirting) buildSkirting(b, r, root)
   }
   // Slabs between levels and a plinth under the ground floor.
   for (const [i, lv] of levels.entries()) {
@@ -88,7 +80,6 @@ export function buildScene(b: Building, opts: BuildOpts = {}) {
     slab.castShadow = false
     root.add(slab)
   }
-  root.userData.lights = []
   if (opts.furniture !== false) for (const f of b.furniture.filter(f => levelIds.has(f.level))) root.add(buildFurniture(b, f, root.userData.lights))
   if (opts.ceilings) downlights(b, levelIds, root)
   if (opts.roof !== false && b.roof.type !== 'none' && (opts.maxLevel == null || opts.maxLevel >= b.levels.length - 1)) {

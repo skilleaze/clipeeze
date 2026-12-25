@@ -5,7 +5,8 @@ import type { Me, Plan } from './api'
 import { buyCredits, credits, currentUser, fileToImage, getMe, getPlans, getTrial, loadConfig, onAuth, signIn, signInReady, signOut, startPlan } from './api'
 import { Audience, Faq, Features, FinalCta, HeroVideo, HowItWorks, PlanCards, Pricing, ProofBar, Showcase } from './Landing'
 import type { Project, ProjectMeta } from './store'
-import { deleteProject, listProjects, loadProject, newId, saveProject } from './store'
+import { copyProject, deleteProject, listProjects, loadProject, newId, renameProject, saveProject } from './store'
+import { ProjectGrid, ProjectsPanel } from './Projects'
 import { SAMPLE_VILLA } from './sample'
 import Editor from './Editor'
 import { syncProjects } from './cloud'
@@ -20,7 +21,7 @@ export default function App() {
   const [me, setMe] = useState<Me | null>(null)
   const [billing, setBilling] = useState(false)
   const [projects, setProjects] = useState<ProjectMeta[]>(listProjects())
-  const [open, setOpen] = useState<{ project: Project; start?: Start } | null>(null)
+  const [open, setOpen] = useState<{ project: Project; start?: Start; rev?: number } | null>(null)
   const [creditsOpen, setCreditsOpen] = useState(false)
   const [plans, setPlans] = useState<Plan[]>([])
   const [trial, setTrial] = useState<{ projects_left: number; edits_left: number; trial_available?: boolean } | null>(null)
@@ -58,7 +59,16 @@ export default function App() {
   }, [])
   useEffect(() => onAuth(u => { setUser(u); refreshMe() }), [billing])
 
-  const openProject = (p: Project, start?: Start) => { setOpen({ project: p, start }); window.scrollTo(0, 0) }
+  const [panel, setPanel] = useState(false)
+  const openProject = (p: Project, start?: Start) => { setPanel(false); setOpen({ project: p, start }); window.scrollTo(0, 0) }
+  const refresh = () => setProjects(listProjects())
+  const openId = (id: string) => { const p = loadProject(id); if (p) openProject(p); else setToast("This project couldn't be opened.") }
+  const removeId = (id: string) => {
+    if (!confirm(user ? 'Delete this project from your account and every device? This cannot be undone.' : 'Delete this project from this browser? This cannot be undone.')) return
+    deleteProject(id); refresh()
+    if (open?.project.id === id) setOpen(null)
+  }
+  const gridProps = { projects, current: open?.project.id, onOpen: openId, onRename: (id: string, n: string) => { renameProject(id, n); refresh(); if (open?.project.id === id) { const p = loadProject(id); if (p) setOpen({ project: p, rev: Date.now() }) } }, onCopy: (id: string) => { const p = loadProject(id); if (p) { copyProject(p); refresh(); setToast(`Saved a copy of “${p.name}”.`) } }, onDelete: removeId }
   const create = (start?: Start, name = 'New project') => {
     const p: Project = { id: newId(), name, building: null, versions: [], messages: [], updatedAt: Date.now() }
     openProject(p, start)
@@ -74,6 +84,7 @@ export default function App() {
       <button className="link" onClick={() => { setOpen(null); setProjects(listProjects()) }}><Logo /></button>
       {!open && <nav className="nav wide-only"><a href="#how">How it works</a><a href="#examples">Examples</a><a href="#pricing">Pricing</a><a href="#faq">FAQ</a></nav>}
       <div className="grow" />
+      {(projects.length > 0 || open) && <button className="ghost sm" onClick={() => { refresh(); setPanel(true) }}>My projects{projects.length ? <span className="wide-only"> ({projects.length})</span> : null}</button>}
       {billing && user && me?.signedIn && <button className="pill credits" onClick={() => setCreditsOpen(true)} title="Credits are shared with your Clipeazy account">{me.plan?.complimentary ? <>Complimentary<span className="wide-only"> plan</span></> : <>{credits(me.balance).toLocaleString('en-US')}<span className="wide-only"> credits</span></>}</button>}
       {signInReady() && (user
         ? <button className="ghost who" onClick={() => signOut()} title={user.email}><span className="wide-only">{user.email?.split('@')[0]} · </span>Sign out</button>
@@ -85,22 +96,22 @@ export default function App() {
     <div className={open ? 'app editing' : 'app'}>
       {header}
       {open
-        ? <Editor key={open.project.id} initial={open.project} start={open.start} onSaved={() => setProjects(listProjects())}
+        ? <Editor key={`${open.project.id}${open.rev ?? ''}`} initial={open.project} start={open.start} signedIn={!!user} onSaved={refresh} onOpenCopy={p => { refresh(); openProject(p); setToast(`Saved as “${p.name}”. You're now working on the copy.`) }}
             onNeed={() => { setCreditsOpen(true); refreshMe() }}
             onCharged={refreshMe} />
         : <Home plans={plans} me={me} paying={paying} onPick={pickPlan} trialOffer={trial?.trial_available !== false} projects={projects} signedIn={!!user} canSignIn={signInReady()} synced={synced} onSignIn={() => signIn().catch(e => setToast(e.message))} onCreate={create} onSample={sample}
-            onOpen={id => { const p = loadProject(id); if (p) openProject(p); else setToast("This project couldn't be opened.") }}
-            onDelete={id => { if (confirm(user ? 'Delete this project from your account and every device? This cannot be undone.' : 'Delete this project from this browser? This cannot be undone.')) { deleteProject(id); setProjects(listProjects()) } }}
+            grid={gridProps}
             onError={setToast} />}
+      {panel && <ProjectsPanel {...gridProps} onClose={() => setPanel(false)} onNew={() => { setPanel(false); setOpen(null); setTimeout(() => document.querySelector<HTMLTextAreaElement>('.describe textarea, .describe input')?.focus(), 50) }} />}
       {creditsOpen && <CreditsModal me={me} plans={plans} trial={trial} paying={paying} onPick={pickPlan} onClose={() => setCreditsOpen(false)} onError={setToast} signedIn={!!user} />}
       {toast && <div className="toast" onClick={() => setToast('')}>{toast}</div>}
     </div>
   )
 }
 
-function Home({ plans, me, paying, onPick, trialOffer, projects, signedIn, canSignIn, synced, onSignIn, onCreate, onSample, onOpen, onDelete, onError }: {
+function Home({ plans, me, paying, onPick, trialOffer, projects, signedIn, canSignIn, synced, onSignIn, onCreate, onSample, grid, onError }: {
   plans: Plan[]; me: Me | null; paying: boolean; onPick: (id: string) => void; trialOffer: boolean
-  projects: ProjectMeta[]; signedIn: boolean; canSignIn: boolean; synced: boolean | null; onSignIn: () => void; onCreate: (s?: Start, name?: string) => void; onSample: () => void; onOpen: (id: string) => void; onDelete: (id: string) => void; onError: (m: string) => void
+  projects: ProjectMeta[]; signedIn: boolean; canSignIn: boolean; synced: boolean | null; onSignIn: () => void; onCreate: (s?: Start, name?: string) => void; onSample: () => void; grid: Parameters<typeof ProjectGrid>[0]; onError: (m: string) => void
 }) {
   const [text, setText] = useState('')
   const [drag, setDrag] = useState(false)
@@ -151,17 +162,9 @@ function Home({ plans, me, paying, onPick, trialOffer, projects, signedIn, canSi
       </section>
 
       {projects.length > 0 && (
-        <section className="projects">
-          <h2>Your projects</h2>
-          <div className="grid">
-            {projects.map(p => (
-              <div key={p.id} className="card" onClick={() => onOpen(p.id)}>
-                <div className="thumb">{p.thumb ? <img src={p.thumb} alt="" /> : <span>No preview yet</span>}</div>
-                <div className="meta"><b>{p.name}</b><span>{p.rooms} rooms · {new Date(p.updatedAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}</span></div>
-                <button className="x" title="Delete project" onClick={e => { e.stopPropagation(); onDelete(p.id) }}>×</button>
-              </div>
-            ))}
-          </div>
+        <section className="projects" id="projects">
+          <h2>My projects</h2>
+          <ProjectGrid {...grid} />
           <p className="fine">{signedIn ? (synced === false ? 'Could not reach your account just now. Projects are saved in this browser and will sync on your next visit.' : 'Projects are saved to your account and open on any device.') : <>Projects are saved in this browser. {canSignIn && <button className="link" onClick={onSignIn}>Sign in</button>} to keep them in your account and open them on any device.</>}</p>
         </section>
       )}

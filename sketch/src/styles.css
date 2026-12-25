@@ -474,3 +474,22 @@ a.primary { text-decoration: none; display: inline-flex; align-items: center; ju
 .gallery figure:hover img { transform: scale(1.03); }
 .gallery figcaption { position: absolute; left: 12px; bottom: 12px; padding: 6px 12px; border-radius: 999px; font-size: 13px; font-weight: 600; color: #fff; background: rgba(11,23,48,.55); backdrop-filter: blur(10px); }
 @media (max-width: 700px) { .gallery { grid-template-columns: 1fr 1fr; } .gallery figure, .gallery figure.wide { grid-column: span 2; } .gallery figure:nth-child(n+3) { grid-column: span 1; } .gallery figure:last-child { grid-column: span 2; } }
+
+/* Saved projects: actions on each card, search, current project, projects panel and save dialog */
+.card .acts { position: absolute; top: 8px; right: 8px; display: flex; gap: 6px; opacity: 0; transition: opacity .2s; }
+.card:hover .acts, .card:focus-within .acts { opacity: 1; }
+.card .acts button { width: 30px; height: 30px; border-radius: 9px; background: rgba(255,255,255,.92); font-size: 15px; line-height: 1; box-shadow: 0 2px 8px rgba(11,23,48,.15); }
+.card .acts button:hover { background: #fff; }
+.card.current { outline: 2px solid var(--accent, #2347c6); outline-offset: -2px; }
+.meta b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.meta .rename { font: inherit; font-weight: 600; padding: 4px 8px; border-radius: 8px; border: 1px solid var(--line); width: 100%; }
+input.search { width: 100%; max-width: 360px; padding: 10px 14px; border-radius: 12px; border: 1px solid var(--line); margin: 0 0 14px; font: inherit; background: rgba(255,255,255,.85); }
+.modal .sheet.projects-sheet .row, .modal .sheet.save-sheet .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.modal .sheet.projects-sheet h2, .modal .sheet.save-sheet h2 { margin: 0; font-size: 20px; letter-spacing: -.02em; }
+.modal .sheet.projects-sheet .grid { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }
+.modal .sheet.save-sheet input { font: inherit; font-size: 16px; padding: 11px 14px; border-radius: 12px; border: 1px solid var(--line); background: #fff; }
+.proj { display: flex; align-items: center; gap: 8px; }
+.proj .name { flex: 1; min-width: 0; }
+.proj .saved { font-size: 12px; color: var(--mute); white-space: nowrap; }
+.proj .save { padding: 7px 12px; font-size: 13px; }
+@media (hover: none) { .card .acts { opacity: 1; } }

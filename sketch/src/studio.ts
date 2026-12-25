@@ -84,12 +84,13 @@ export class Studio {
     for (const l of this.lamps) this.scene.remove(l)
     const list = (root.userData.lights ?? []) as { p: THREE.Vector3; kind: string }[]
     // Outdoor lights first, then a share of the interior ones, at most 28 for speed.
-    const sorted = [...list.filter(l => l.kind !== 'down' && l.kind !== 'lamp' && l.kind !== 'pendant' && l.kind !== 'chandelier'), ...list.filter(l => ['pendant', 'chandelier', 'lamp'].includes(l.kind)), ...list.filter(l => l.kind === 'down')]
+    const INSIDE = ['down', 'lamp', 'pendant', 'chandelier', 'cove', 'fire']
+    const sorted = [...list.filter(l => !INSIDE.includes(l.kind)), ...list.filter(l => ['pendant', 'chandelier', 'lamp', 'fire'].includes(l.kind)), ...list.filter(l => l.kind === 'cove'), ...list.filter(l => l.kind === 'down')]
     this.lamps = sorted.slice(0, 28).map(l => {
       const pl = new THREE.PointLight(l.kind === 'fire' ? '#ff9b4a' : '#ffc685', 0, l.kind === 'pole' ? 9 : l.kind === 'chandelier' ? 7 : 5, 1.7)
       pl.position.copy(l.p).add(new THREE.Vector3(0, l.kind === 'bollard' ? 0.1 : -0.12, 0))
-      pl.userData.base = l.kind === 'strip' ? 4 : l.kind === 'down' ? 5 : l.kind === 'chandelier' ? 9 : l.kind === 'pendant' ? 6 : 5
-      pl.userData.inside = ['down', 'lamp', 'pendant', 'chandelier', 'fire'].includes(l.kind)
+      pl.userData.base = l.kind === 'strip' ? 4 : l.kind === 'cove' ? 3 : l.kind === 'down' ? 5 : l.kind === 'chandelier' ? 9 : l.kind === 'pendant' ? 6 : 5
+      pl.userData.inside = INSIDE.includes(l.kind)
       this.scene.add(pl); return pl
     })
     this.setLight(this.light, this.walk)
