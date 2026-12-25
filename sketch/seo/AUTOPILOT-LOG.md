@@ -9,8 +9,8 @@ Newest entries at the top of each section. Three short lines per run. Never writ
 - Social profile links (Instagram, Facebook, YouTube, TikTok addresses) to add as sameAs in the Organization data.
 
 ## Needs browser
-- Google Search Console: add https://sketcheaze.com/ (URL property), verify with the HTML file, submit sitemap-pages.xml, sitemap-guides.xml, sitemap-cities.xml, request indexing of /, /about, /services/sketch-to-3d, /services/floor-plan-to-3d, /locations.
-- Bing Webmaster Tools: Import from Google Search Console, check the 3 sitemaps arrived.
+- Google Search Console (account muneezahmed.com@gmail.com, property https://sketcheaze.com/): added and verified 26 Dec 2026 with googlef8a61d87548dca46.html (never delete). Sitemaps submitted and read: sitemap-pages.xml (6), sitemap-guides.xml (4), sitemap-cities.xml (117). STILL TO DO: Request indexing for /, /about, /services/sketch-to-3d, /services/floor-plan-to-3d, /locations (the account's daily quota was used up on 26 Dec; try from 27 Dec).
+- Bing Webmaster Tools: waiting for Muneez to press Continue on the "Sign in to bing.com" Google screen (first sign in creates the Bing account), then Import from Google Search Console and check the 3 sitemaps. IndexNow is already working (126 addresses accepted on 26 Dec, status 202).
 
 ## Schedule
 - Pages: WAVE 1 opened 26 Dec 2026 (8 cities: Mangalore, Dubai, Bangalore, Kochi, Abu Dhabi, Sharjah, Udupi, Puttur). Next growth test: Monday 11 Jan 2027 (two weeks after).
