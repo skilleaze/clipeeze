@@ -2,10 +2,13 @@
 
 > Sketcheaze is a browser tool that turns a hand sketch, a PDF floor plan or a photo of a building into a measured 2D plan and a 3D model you can walk through. It exports PDF, DXF, SketchUp (DAE), GLB and IFC. It is for architects, interior designers, contractors and home owners. Its drawings are for concept and design development and do not replace approval drawings by a licensed professional. Sketcheaze is part of The Eaze Group. Contact: skilleaze.com@gmail.com
 
+How to start: sign in with Google, pick a plan and add a card to start a 3-day trial. The plan begins on day 4 unless it is cancelled before then.
+
 ## Main pages
 - [Home](https://sketcheaze.com/): the app, how it works, plans and the 3-day trial
 - [About and facts](https://sketcheaze.com/about): what Sketcheaze is, who it serves, exports, limits, contact
 - [Locations](https://sketcheaze.com/locations): cities with local pages
+- [Guides](https://sketcheaze.com/guides): articles about other companies in The Eaze Group
 
 ## Services
 - [Sketch to 3D](https://sketcheaze.com/services/sketch-to-3d)

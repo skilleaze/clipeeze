@@ -1,31 +1,14 @@
 # Sketcheaze: search engines and AI assistants are welcome to read and quote the public pages.
+# One group for every crawler, so the closed paths below apply to all of them.
 User-agent: Googlebot
-Allow: /
-
 User-agent: Bingbot
-Allow: /
-
 User-agent: OAI-SearchBot
-Allow: /
-
 User-agent: ChatGPT-User
-Allow: /
-
 User-agent: GPTBot
-Allow: /
-
 User-agent: Claude-SearchBot
-Allow: /
-
 User-agent: Claude-User
-Allow: /
-
 User-agent: ClaudeBot
-Allow: /
-
 User-agent: PerplexityBot
-Allow: /
-
 User-agent: *
 Allow: /
 Disallow: /api/
@@ -33,3 +16,4 @@ Disallow: /auth-return
 
 Sitemap: https://sketcheaze.com/sitemap-pages.xml
 Sitemap: https://sketcheaze.com/sitemap-guides.xml
+Sitemap: https://sketcheaze.com/sitemap-cities.xml
