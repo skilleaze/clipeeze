@@ -29,6 +29,9 @@ Newest entries at the top of each section. Three short lines per run. Never writ
 |---|---|---|---|
 
 ## Runs
+- 2026-12-26 06:38 (Sat, scheduled run). Health: /, /about, llms.txt, robots.txt and the 3 sitemaps (6 + 4 + 117) answer 200; live robots.txt, llms.txt and the app bundle match main; both builds pass.
+- check.mjs counted the Google verification file as a page (4 false problems: no title, h1, description, canonical); it now skips google*.html files, 126 pages, 0 problems. The verification file itself is untouched.
+- Saturday AI search job was already done in the setup run earlier today: no change needed. No pages changed, so no IndexNow sent. Search Console indexing requests and Bing still wait under "Needs browser".
 - 2026-12-26 (Sat, AI search). Health: site, /about, llms.txt, robots.txt and the 3 sitemaps (6 + 4 + 117 addresses) answer 200, live files match main, both builds and check.mjs pass (126 pages, 0 problems). Fixed robots.txt: the named crawler groups did not inherit the /api/ and /auth-return blocks, now one group for all crawlers.
 - Direct answer and facts: home search description cut from 263 to 162 characters so Google shows it whole (same facts: sketch, PDF or photo to 2D plan and walkable 3D, exports, 3-day trial); llms.txt now says how to start (plan + card, trial, begins day 4) like /about and the home page, and links /guides.
 - Listing follow-up: none possible, no listings exist yet (text waits for Muneez's yes). Prices not added anywhere while that question is open. IndexNow sent for /, /llms.txt, /robots.txt.

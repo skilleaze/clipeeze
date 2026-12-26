@@ -2,6 +2,8 @@
 
 > Clipeazy is an online AI studio for video, images, posters, motion graphics, talking avatars, voiceovers, music and reel editing. It runs in the browser, uses monthly plans with credits, and is part of The Eaze Group.
 
+Video models include Seedance, Veo, Kling, Wan, Hailuo and Ray. Image models include Nano Banana, Seedream, GPT Image, FLUX, Ideogram and Recraft.
+
 ## Main pages
 - [Studio](https://www.clipeazy.com/): make videos, images, avatars, audio and designs
 - [About Clipeazy](https://www.clipeazy.com/about): facts, who it serves, how to buy, contact
