@@ -16,6 +16,13 @@ import { sheetSvg } from './sheet'
 import { designIssues } from './lint'
 import RenderPanel from './RenderPanel'
 
+// Retry once: a dropped connection can fail a single load.
+const once = <T,>(f: () => Promise<T>) => () => f().catch(() => new Promise<T>((ok, bad) => setTimeout(() => f().then(ok, bad), 800)))
+const LAZY = {
+  pdf: once(() => import('./pdf')), planImage: once(() => import('./planImage')), dxf: once(() => import('./dxf')),
+  export3d: once(() => import('./export3d')), ifc: once(() => import('./ifc')),
+}
+
 export interface Start { sketch?: string; prompt?: string }
 interface Attachment { id: string; role: AiImage['role']; data: string; name: string; video?: boolean }
 
@@ -188,19 +195,33 @@ export default function Editor({ initial, start, signedIn, onSaved, onNeed, onCh
 
   // ---- downloads ----
   const base = fileName(p.name)
+  // The download tools load on demand. Load them as soon as the editor is idle, so a new version of the site
+  // published while this tab is open cannot leave them missing ("Failed to fetch dynamically imported module").
+  useEffect(() => {
+    const t = setTimeout(() => { for (const m of Object.values(LAZY)) m().catch(() => {}) }, 3000)
+    return () => clearTimeout(t)
+  }, [])
   const exportAs = async (kind: string) => {
     setMenu(false)
     if (!b) return
     try {
-      if (kind === 'pdf') { setNote('Preparing PDF…'); const { planPdf } = await import('./pdf'); download(await planPdf(b), `${base} plans.pdf`) }
-      if (kind === 'dxf') { const { planDxf } = await import('./dxf'); download(new Blob([planDxf(b)], { type: 'application/dxf' }), `${base}.dxf`) }
+      if (kind === 'pdf') { setNote('Preparing PDF…'); const { planPdf } = await LAZY.pdf(); download(await planPdf(b), `${base} plans.pdf`); setNote('') }
+      if (kind === 'planpng') { setNote('Preparing high-resolution images…'); const { planImages } = await LAZY.planImage(); const r = await planImages(b, base); download(r.blob, r.name); setNote('') }
+      if (kind === 'dxf') { const { planDxf } = await LAZY.dxf(); download(new Blob([planDxf(b)], { type: 'application/dxf' }), `${base}.dxf`) }
       if (kind === 'svg') download(new Blob([sheetSvg(b, level).svg], { type: 'image/svg+xml' }), `${base} ${sortedLevels[levelIdx]?.name ?? ''}.svg`)
-      if (kind === 'dae') { const { exportDAE } = await import('./export3d'); download(exportDAE(b), `${base}.dae`) }
-      if (kind === 'glb') { const { exportGLB } = await import('./export3d'); download(await exportGLB(b), `${base}.glb`) }
-      if (kind === 'ifc') { const { exportIFC } = await import('./ifc'); download(exportIFC(b), `${base}.ifc`) }
+      if (kind === 'dae') { const { exportDAE } = await LAZY.export3d(); download(exportDAE(b), `${base}.dae`) }
+      if (kind === 'glb') { const { exportGLB } = await LAZY.export3d(); download(await exportGLB(b), `${base}.glb`) }
+      if (kind === 'ifc') { const { exportIFC } = await LAZY.ifc(); download(exportIFC(b), `${base}.ifc`) }
       if (kind === 'json') download(new Blob([JSON.stringify(b, null, 2)], { type: 'application/json' }), `${base}.sketcheaze.json`)
       if (kind === 'png') { const s = view3d.current?.snapshot(); if (s) { const blob = await (await fetch(s)).blob(); download(blob, `${base} 3D view.jpg`) } else setNote('Open the 3D view first.') }
-    } catch (e) { setNote(`Download failed: ${(e as Error).message}`) }
+    } catch (e) {
+      const msg = (e as Error).message || ''
+      // This tab is older than the site: reload it (the project is saved) and the download works.
+      if (/dynamically imported module|Importing a module script failed|error loading dynamically/i.test(msg)) {
+        setNote('Sketcheaze was just updated. Reloading the page, then press Download again…')
+        setTimeout(() => location.reload(), 1800)
+      } else setNote(`Download failed: ${msg}`)
+    }
   }
 
   const renderThisView = () => {
@@ -307,6 +328,7 @@ export default function Editor({ initial, start, signedIn, onSaved, onNeed, onCh
               {menu && <div className="menu">
                 <p className="menu-title">Download</p>
                 <button onClick={() => exportAs('pdf')}><b>PDF drawings</b><span>All floors, A3, to print or send</span></button>
+                <button onClick={() => exportAs('planpng')}><b>2D plan images (PNG)</b><span>All floors, high resolution, same as the PDF</span></button>
                 <button onClick={() => exportAs('dxf')}><b>DXF for AutoCAD</b><span>Plans with layers, in metres</span></button>
                 <button onClick={() => exportAs('dae')}><b>SketchUp (.dae)</b><span>In SketchUp: File → Import</span></button>
                 <button onClick={() => exportAs('ifc')}><b>IFC for BIM</b><span>Revit, ArchiCAD: walls, doors, rooms</span></button>
