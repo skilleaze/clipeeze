@@ -1,7 +1,7 @@
 // Checks before every publish (seo/AUTOPILOT.md section 9), run on the built dist folder: node seo/check.mjs
 import fs from "node:fs"; import path from "node:path";
 const D = new URL("../dist/", import.meta.url).pathname, bad = [];
-const files = []; (function walk(d) { for (const f of fs.readdirSync(d)) { const p = path.join(d, f); if (fs.statSync(p).isDirectory()) { if (f !== "assets" && f !== "media" && f !== "fonts" && f !== "brand") walk(p) } else if (f.endsWith(".html")) files.push(p) } })(D);
+const files = []; (function walk(d) { for (const f of fs.readdirSync(d)) { const p = path.join(d, f); if (fs.statSync(p).isDirectory()) { if (f !== "assets" && f !== "media" && f !== "fonts" && f !== "brand") walk(p) } else if (f.endsWith(".html") && !/^google[0-9a-f]+\.html$/.test(f)) files.push(p) } })(D); // Search Console verification files are not pages
 const url = f => { const r = "/" + path.relative(D, f).replace(/\.html$/, ""); return r === "/index" ? "/" : r };
 const known = new Set(files.map(url));
 const titles = new Map(), descs = new Map();
