@@ -35,3 +35,12 @@
 - 2026-12-26 Sat 06:25 (first scheduled run, AI search): health check OK (home, robots.txt, all 3 sitemaps, /about, llms.txt, key pages 200; price revert is live). Build and SEO check passed on 126 pages.
 - 2026-12-26 Sat: new direct answer on /about "Which AI models can I use in Clipeazy?" (visible FAQ and FAQ data) and the same model names in llms.txt, taken from the studio's model list in web/src/data/catalog.json. No prices. Facts on /about, llms.txt, Organization data and seo/LISTINGS.md agree. 2 pages changed, live checked, IndexNow 200.
 - 2026-12-26 Sat: listing follow-up not possible, none created yet (seo/LISTINGS.md still waits for Muneez's yes). /brand still has the two old price lines (see Needs Muneez).
+- 2026-12-27 Sun 06:25 (social + weekly summary): health check OK (home, robots.txt, all 3 sitemaps, /about, llms.txt, key city, service, guide pages and IndexNow key 200; Saturday's /about answer is live). Build and SEO check passed on 126 pages.
+- 2026-12-27 Sun: no social posts planned or scheduled. Week 1 (seo/SOCIAL-WEEK-1.md) still waits for Muneez's yes, and Clipeazy has no connected social accounts. Week 2 is not drafted until week 1 is approved. No pages changed, so no IndexNow.
+
+### Weekly summary (week to 27 Dec 2026)
+1. Live: 126 pages (8 cities x 12 services, service pages, /locations, /about, 3 First guides), all answering 200, SEO check passing daily.
+2. Done: Search Console verified, sitemaps read (guides sitemap needs a recheck), IndexNow working, /about gained answers on what Clipeazy is and which AI models it offers.
+3. Fixed: prices taken back out of /about and llms.txt after the first test run added them without a yes.
+4. Not working yet: Bing, listings, social and real examples all wait for Muneez (see Needs Muneez); no Search Console click data yet, the site is one day old.
+5. Next: Monday 28 Dec growth test will fail by design (WAVE 1 opened 26 Dec, two weeks needed), so Monday improves live pages instead; earliest WAVE 2 is Monday 11 Jan 2027.
