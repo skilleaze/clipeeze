@@ -28,7 +28,18 @@ Newest entries at the top of each section. Three short lines per run. Never writ
 | Site | Address | Status | Last checked |
 |---|---|---|---|
 
+## Weekly summaries
+- Week to Sun 27 Dec 2026 (first week):
+  1. Setup done 26 Dec: /about facts page, direct answers on service pages, llms.txt, robots.txt open to search and AI crawlers, page data, IndexNow, check.mjs; WAVE 1 live (8 cities, 117 SEO pages) and the 3 First guides.
+  2. Google Search Console verified, 3 sitemaps read (6 + 4 + 117). Indexing requests for the 5 key pages still wait for the browser; no click or view data yet, too early to judge.
+  3. Bing Webmaster Tools not set up yet (waits for Muneez's sign-in press); IndexNow accepted every send so far.
+  4. Social: 12 launch posts published 24 to 26 Dec on Instagram, Facebook and YouTube with no errors; 25 more queued to 31 Dec, then the daily Posteeze autopilot from 1 Jan.
+  5. Open for Muneez: setup questions, listings text yes, first social week yes, social profile links for sameAs. Next growth test Mon 11 Jan 2027.
+
 ## Runs
+- 2026-12-27 06:38 (Sun, scheduled run). Health: /, /about, llms.txt, robots.txt, the 3 sitemaps, a city page and a guide answer 200 (about 1 s); live robots.txt and llms.txt match main; both builds and check.mjs pass (126 pages, 0 problems).
+- Sunday social job: next week is already covered (Posteeze has 25 queued posts 27 to 31 Dec on Instagram, Facebook, YouTube, all 12 earlier posts published without errors; the daily autopilot starts 1 Jan), so nothing new was scheduled, to avoid double posts. Prices in the 31 Dec posts match the live app.
+- No pages changed: no change needed, no IndexNow sent. Weekly summary written above. Search Console indexing requests and Bing still wait under "Needs browser".
 - 2026-12-26 06:38 (Sat, scheduled run). Health: /, /about, llms.txt, robots.txt and the 3 sitemaps (6 + 4 + 117) answer 200; live robots.txt, llms.txt and the app bundle match main; both builds pass.
 - check.mjs counted the Google verification file as a page (4 false problems: no title, h1, description, canonical); it now skips google*.html files, 126 pages, 0 problems. The verification file itself is untouched.
 - Saturday AI search job was already done in the setup run earlier today: no change needed. No pages changed, so no IndexNow sent. Search Console indexing requests and Bing still wait under "Needs browser".
