@@ -37,6 +37,9 @@ Newest entries at the top of each section. Three short lines per run. Never writ
   5. Open for Muneez: setup questions, listings text yes, first social week yes, social profile links for sameAs. Next growth test Mon 11 Jan 2027.
 
 ## Runs
+- 2026-12-28 06:38 (Mon, scheduled run). Health: /, /about, /locations, llms.txt, robots.txt, the 3 sitemaps (6 + 4 + 117), a city page and a guide answer 200 (about 1 s); live robots.txt, llms.txt and app bundle match main; both builds and check.mjs pass (126 pages, 0 problems).
+- Growth test not due (WAVE 1 opened 26 Dec, test on Mon 11 Jan 2027), so no new cities opened. Found the same service in different cities 60 to 86% alike in the main text (above our 70% limit); worst were Udupi and Kochi.
+- Fixed 10 Udupi service pages: added one checked fact (Udupi district gets well over 4,000 mm of rain a year, mostly June to September, source Wikipedia "Udupi district" citing state/IMD figures 4,200 to 4,500 mm) via a new optional "more" field. Worst match now 82%, still above 70%: Kochi, Bangalore, Puttur and Mangalore need the same on coming days. All 10 checked live; IndexNow 10 addresses, status 200.
 - 2026-12-27 06:38 (Sun, scheduled run). Health: /, /about, llms.txt, robots.txt, the 3 sitemaps, a city page and a guide answer 200 (about 1 s); live robots.txt and llms.txt match main; both builds and check.mjs pass (126 pages, 0 problems).
 - Sunday social job: next week is already covered (Posteeze has 25 queued posts 27 to 31 Dec on Instagram, Facebook, YouTube, all 12 earlier posts published without errors; the daily autopilot starts 1 Jan), so nothing new was scheduled, to avoid double posts. Prices in the 31 Dec posts match the live app.
 - No pages changed: no change needed, no IndexNow sent. Weekly summary written above. Search Console indexing requests and Bing still wait under "Needs browser".
