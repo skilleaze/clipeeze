@@ -1,6 +1,7 @@
 // Google AI Studio (Gemini API) engine: Nano Banana image models and Gemini Omni video.
 // The visitor's own AI Studio key is used per request and never stored or logged.
 // Request shapes follow Open Higgsfield's Google adapter (MIT) and Google's Gemini API docs.
+import { faithfulPrompt } from "./faithful.mjs";
 import express from "express";
 import { GoogleGenAI } from "@google/genai";
 
@@ -53,8 +54,9 @@ export function googleRoutes(limit) {
     if (!spec) return res.status(400).json({ error: "Unknown Google image model." });
     const prompt = typeof b.prompt === "string" ? b.prompt.trim().slice(0, 30000) : "";
     if (!prompt) return res.status(400).json({ error: "Describe the image you want." });
-    const input = [{ type: "text", text: prompt }];
-    for (const img of (Array.isArray(b.refImages) ? b.refImages.slice(0, 14) : [])) {
+    const refs = Array.isArray(b.refImages) ? b.refImages.slice(0, 14) : [];
+    const input = [{ type: "text", text: faithfulPrompt(prompt, refs.length > 0) }];
+    for (const img of refs) {
       const p = dataUriParts(img); if (!p) return res.status(400).json({ error: "Reference images must be PNG, JPG or WEBP." });
       input.push({ type: "image", ...p });
     }

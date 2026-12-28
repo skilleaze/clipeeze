@@ -1,6 +1,7 @@
 // Clipeazy server: serves the studio and relays requests to Runware with the
 // visitor's own API key. Keys are read from a request header, used for that one
 // upstream call and never stored or logged.
+import { faithfulPrompt } from "./faithful.mjs";
 import express from "express";
 import { readFileSync, existsSync } from "node:fs";
 import { randomUUID } from "node:crypto";
@@ -123,6 +124,7 @@ app.post("/api/generate", limit(30, 60_000), express.json({ limit: "30mb" }), as
     draft: b.draft === true,
     count: Number.isInteger(b.count) ? Math.max(1, Math.min(4, b.count)) : 1,
   };
+  if (model.kind !== "video" && choice.refImages) choice.prompt = faithfulPrompt(prompt, true, model.schema?.properties?.positivePrompt?.maxLength ?? 2000);
   const taskUUID = randomUUID();
   const built = buildTask(model, choice, taskUUID);
   if (built.error) return res.status(400).json({ error: built.error });
