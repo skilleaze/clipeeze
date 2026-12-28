@@ -37,6 +37,9 @@
 - 2026-12-26 Sat: listing follow-up not possible, none created yet (seo/LISTINGS.md still waits for Muneez's yes). /brand still has the two old price lines (see Needs Muneez).
 - 2026-12-27 Sun 06:25 (social + weekly summary): health check OK (home, robots.txt, all 3 sitemaps, /about, llms.txt, key city, service, guide pages and IndexNow key 200; Saturday's /about answer is live). Build and SEO check passed on 126 pages.
 - 2026-12-27 Sun: no social posts planned or scheduled. Week 1 (seo/SOCIAL-WEEK-1.md) still waits for Muneez's yes, and Clipeazy has no connected social accounts. Week 2 is not drafted until week 1 is approved. No pages changed, so no IndexNow.
+- 2026-12-28 Mon 06:25 (growth test): health check OK (home, robots.txt, all 3 sitemaps, /about, llms.txt, key pages, IndexNow key 200; Sunday log push live). Growth test fails by design (WAVE 1 opened 26 Dec, two weeks not passed), so WAVE stays 1 and live pages were improved instead.
+- 2026-12-28 Mon: overlap check (5-word phrases in main text) found 20 city page pairs above 70% alike, mostly Udupi vs Mangalore. Added a second checked fact to Udupi (Sri Krishna Matha temple, vegetarian cooking behind "Udupi restaurants"; sources: karnatakatourism.org, scmp.com) on 10 Udupi service pages; pairs above 70% fell to 9. New optional `more`/`moreOn` fields in cities.mjs, build.mjs reads them.
+- 2026-12-28 Mon: build and SEO check passed (126 pages), exactly 10 pages changed, all 10 live and checked on phone size, IndexNow 200. Next: drop `moreOn` for Udupi (udupi, motion-graphics-maker, ai-video-editor = 3 pages), then Dubai vs Abu Dhabi pairs (0.71).
 
 ### Weekly summary (week to 27 Dec 2026)
 1. Live: 126 pages (8 cities x 12 services, service pages, /locations, /about, 3 First guides), all answering 200, SEO check passing daily.
