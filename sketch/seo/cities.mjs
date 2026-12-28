@@ -1,4 +1,5 @@
 // Cities and towns. Only batches up to LIVE_BATCH are built.
+// Optional "more": a second true, checked local sentence. "moreOn" limits it to those service pages (to stay within 10 changed pages a day); drop "moreOn" to show it on every page of the city.
 // To open the next batch: give every city in it a note (one or two true, checked sentences), 3 or 4 sectors and its languages, then raise LIVE_BATCH by 1.
 export const LIVE_BATCH = 1;
 // Cities open 8 at a time. Set WAVE to 1 for the first publish and add 1 a week if Google indexes the pages. 99 = every city in the live batches.
@@ -50,7 +51,7 @@ export const COUNTRY = {
 export const CITIES = [
  {"slug": "puttur", "name": "Puttur", "country": "India", "batch": 1, "near": "dk", "note": "Puttur lies in the green, hilly interior of Dakshina Kannada, among arecanut and rubber plantations.", "sectors": ["agri", "retail", "edu"], "lang": ["Tulu", "Kannada", "English"]},
  {"slug": "mangalore", "name": "Mangalore", "country": "India", "batch": 1, "near": "dk", "note": "Mangalore is a port city on the Arabian Sea, known for its red clay roof tiles and laterite.", "sectors": ["port", "health", "edu", "fin"], "lang": ["Tulu", "Kannada", "English"]},
- {"slug": "udupi", "name": "Udupi", "country": "India", "batch": 1, "near": "dk", "note": "Udupi sits between the Western Ghats and the Arabian Sea, with Manipal's university town beside it.", "sectors": ["edu", "tour", "health"], "lang": ["Tulu", "Kannada", "English"]},
+ {"slug": "udupi", "name": "Udupi", "country": "India", "batch": 1, "near": "dk", "note": "Udupi sits between the Western Ghats and the Arabian Sea, with Manipal's university town beside it.", "more": "Udupi district is one of the wettest in Karnataka, with well over 4,000 mm of rain in an average year, most of it from June to September, so roofs, verandas and drainage deserve care at the drawing stage.", "moreOn": ["sketch-to-3d", "floor-plan-to-3d", "ai-floor-plan-generator", "floor-plan-maker", "ai-architecture-software", "ai-rendering", "sketchup-alternative", "house-design-software", "3d-walkthrough", "photo-to-3d-model"], "sectors": ["edu", "tour", "health"], "lang": ["Tulu", "Kannada", "English"]},
  {"slug": "sullia", "name": "Sullia", "country": "India", "batch": 1, "near": "dk", "note": "Sullia is a hill-foot town in Dakshina Kannada on the road between the coast and Madikeri.", "sectors": ["agri", "edu", "retail"], "lang": ["Tulu", "Kannada", "English"]},
  {"slug": "bantwal", "name": "Bantwal", "country": "India", "batch": 1, "near": "dk", "note": "Bantwal stands on the Netravati river, a short drive inland from Mangalore.", "sectors": ["agri", "retail", "ind"], "lang": ["Tulu", "Kannada", "English"]},
  {"slug": "moodbidri", "name": "Moodbidri", "country": "India", "batch": 1, "near": "dk", "note": "Moodbidri is known for its historic Jain temples and its colleges.", "sectors": ["edu", "tour", "agri"], "lang": ["Tulu", "Kannada", "English"]},

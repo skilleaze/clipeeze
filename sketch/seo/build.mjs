@@ -78,7 +78,7 @@ ${body}
 `;
 }
 const localQ = (s, c) => { const k = COUNTRY[c.country]; return [B.local(s, c), [`Which languages can I use in ${c.name}?`, B.lang(c, list(c.lang))], [`What about working days in ${c.country === "UAE" ? "the UAE" : c.country}?`, `${k.week} ${B.time}`]]; };
-const localText = (c, seed) => { const s = c.sectors.map((x) => SECTOR[x]); return `<p>${esc(c.note)}</p><p>${esc(pick(seed, [`Much of the work in ${c.name} comes from ${list(s)}.`, ...(/known for/.test(c.note) ? [] : [`${c.name} is known for ${list(s)}.`]), `${list(s).replace(/^./, (x) => x.toUpperCase())} shape the working day in ${c.name}.`]))} ${esc(B.cityLine(c))}</p>`; };
+const localText = (c, seed, sv) => { const s = c.sectors.map((x) => SECTOR[x]), more = c.more && (!c.moreOn || (sv && c.moreOn.includes(sv.slug))) ? " " + c.more : ""; return `<p>${esc(c.note + more)}</p><p>${esc(pick(seed, [`Much of the work in ${c.name} comes from ${list(s)}.`, ...(/known for/.test(c.note) ? [] : [`${c.name} is known for ${list(s)}.`]), `${list(s).replace(/^./, (x) => x.toUpperCase())} shape the working day in ${c.name}.`]))} ${esc(B.cityLine(c))}</p>`; };
 const uses = (c) => c.sectors.map((x) => [SECTOR[x].replace(/^./, (y) => y.toUpperCase()), B.sectors[x].replace(/\{city\}/g, c.name)]);
 
 function servicePage(s, c) {
@@ -86,7 +86,7 @@ function servicePage(s, c) {
   const rel = [1, 2, 3, 4].map((n) => SERVICES[(i + n) % SERVICES.length]).filter((r) => r !== s);
   return page({ url, title: `${h1} | ${B.name}`, desc: trim(`${h1}. ${s.lead} ${B.descEnd}`, 158), h1, lead: s.lead, answer: s.answer, eyebrow: `${c.name}, ${c.country}`, trail: [["Home", "/"], [c.name, "/" + c.slug], [s.name, url]],
     body: `<section class="cp-sec"><div class="cp-w cp-two"><h2>${esc(pick(url, B.whatHeads))}</h2><div><p>${esc(s.what)}</p></div></div></section>
-<section class="cp-sec cp-alt"><div class="cp-w cp-two"><h2>${esc(s.name)} for ${esc(c.name)}</h2><div>${localText(c, url)}</div></div></section>
+<section class="cp-sec cp-alt"><div class="cp-w cp-two"><h2>${esc(s.name)} for ${esc(c.name)}</h2><div>${localText(c, url, s)}</div></div></section>
 <section class="cp-sec"><div class="cp-w"><h2>What you get</h2>${cards(s.get)}</div></section>
 <section class="cp-sec cp-alt"><div class="cp-w"><h2>${esc(B.useHead.replace("{city}", c.name))}</h2>${cards(uses(c))}</div></section>
 ${faqs(f)}
