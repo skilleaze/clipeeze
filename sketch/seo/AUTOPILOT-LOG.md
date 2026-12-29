@@ -3,6 +3,7 @@
 Newest entries at the top of each section. Three short lines per run. Never write passwords, keys, codes or customer details here.
 
 ## Needs Muneez
+- City pages: the same service in two cities is still about 80 to 84% alike (our limit is 70%), because most of each page is shared service text. Adding one local fact a day will not get under 70%. Choose: (a) let the daily run also write city-specific answers and questions, about 10 pages a day, or (b) keep going slowly and accept the overlap for now. Holding pages back (noindex) would also need your yes.
 - Answer the setup questions (AUTOPILOT.md section 10): which plan prices to show on SEO pages; may the Liveeze Rain Courtyard Villa be the example project; which countries come after batch 1; any real client results, photos or reviews we may use.
 - Approve the business listings text and list (prepared at setup, sent in chat on 26 Dec 2026) before any listing is created.
 - Say yes to the first social week. Note: a daily Posteeze autopilot already runs for Sketcheaze (from 1 Jan 2027, plus hand-made launch posts 25 to 31 Dec), so no new one was made.
@@ -37,6 +38,9 @@ Newest entries at the top of each section. Three short lines per run. Never writ
   5. Open for Muneez: setup questions, listings text yes, first social week yes, social profile links for sameAs. Next growth test Mon 11 Jan 2027.
 
 ## Runs
+- 2026-12-29 (Tue, extra run, Muneez asked in chat to "do everything that doesn't need me"). Used the 7 pages left in today's limit of 10: Kochi house-design-software, ai-floor-plan-generator, sketch-to-3d, sketchup-alternative, ai-architecture-software, floor-plan-maker, floor-plan-to-3d got one checked fact (about 3,500 mm of rain a year, mostly June to September, much of the city near sea level; source Wikipedia "Geography of Kochi").
+- Builds and check.mjs pass (126 pages, 0 problems); all 7 checked live (200, fact shown); clipeazy still answers; IndexNow 7 addresses, status 200.
+- Honest result: one sentence only moves the match by about 1 point (Kochi pages now 80 to 82% like Mangalore by a 5-word overlap measure). Most of each page is the shared service text, so facts alone will not reach 70%. Next: Bangalore, Puttur, Mangalore facts from tomorrow; a bigger fix (rewriting the shared text per city, or holding pages back) is under "Needs Muneez".
 - 2026-12-29 06:38 (Tue, scheduled run). Health: /, /about, /locations, llms.txt, robots.txt, the 3 sitemaps, a city page, a guide and a service page answer 200 (about 1 s); live robots.txt and llms.txt match main; yesterday's Udupi fact is live; both builds and check.mjs pass (126 pages, 0 problems).
 - Tuesday job: no Search Console view/click data reachable from the cloud run, so picked the 3 service pages for the biggest keywords (floor-plan-maker and pdf-to-dwg 100k to 1M, sketch-to-3d). Added 2 questions each, answers taken from the live app's own FAQ (upload types, multi-page PDFs, sizes when none are written, exports, accuracy and approval drawings, who owns the design). New optional "hubFaqs" field, so only the 3 /services/ pages changed, not the city pages. Titles and first answers already fit; left alone.
 - Checked on phone and computer size, all 3 live with 4 questions; clipeazy.com still answers. IndexNow 3 addresses, status 200. Still open: the Kochi, Bangalore, Puttur and Mangalore similarity fixes, and the "Needs browser" items.
