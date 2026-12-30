@@ -2,7 +2,7 @@
 // captures a plain 3D "clay" image of each, and an image model turns it into a photo.
 import * as THREE from 'three'
 import type { Building, Pt } from './model'
-import { buildingBounds, levelOf, netPolygon, polygonArea, wallDir } from './model'
+import { buildingBounds, levelOf, netPolygon, pointInPolygon, polygonArea, wallDir } from './model'
 import { buildScene } from './build3d'
 import { Studio } from './studio'
 import { SITE } from './details3d'
@@ -51,16 +51,90 @@ export function autoViews(b: Building): View[] {
     const lv = levelOf(b, r.level)
     const xs = net.map(p => p[0]), ys = net.map(p => p[1])
     const rc: Pt = [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2]
-    // Stand in the corner furthest from the room's middle, a little way in, and look across.
-    const corner = net.reduce((best, p) => Math.hypot(p[0] - rc[0], p[1] - rc[1]) > Math.hypot(best[0] - rc[0], best[1] - rc[1]) ? p : best, net[0])
-    const dx = rc[0] - corner[0], dy = rc[1] - corner[1], dl = Math.hypot(dx, dy) || 1
-    const inset = Math.min(0.45, dl * 0.25)
-    const pos: Pt = [corner[0] + dx / dl * inset, corner[1] + dy / dl * inset]
-    const target: Pt = [rc[0] + dx / dl * dl * 0.6, rc[1] + dy / dl * dl * 0.6]
     const narrow = Math.min(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) < 2.2
-    views.push({ id: `room-${r.id}`, label: r.name, kind: 'interior', room: r.id, pos: [pos[0], pos[1], lv.elevation + 1.45], target: [target[0], target[1], lv.elevation + 1.2], fov: narrow ? 80 : 70 })
+    // Four photographer's positions: one in each corner of the room (the furthest point of the room in each
+    // quarter around its middle), a little way in, each looking across the room. Same design, four angles.
+    const corners: Pt[] = []
+    for (const [qx, qy] of [[-1, -1], [1, 1], [1, -1], [-1, 1]] as const) {
+      const inQ = net.filter(p => (p[0] - rc[0]) * qx >= -1e-6 && (p[1] - rc[1]) * qy >= -1e-6)
+      const best = (inQ.length ? inQ : net).reduce((m, p) => Math.hypot(p[0] - rc[0], p[1] - rc[1]) > Math.hypot(m[0] - rc[0], m[1] - rc[1]) ? p : m)
+      if (!corners.some(c => Math.hypot(c[0] - best[0], c[1] - best[1]) < 0.8)) corners.push(best)
+    }
+    // A room with fewer than four distinct corners still gets four views: add points along its long axis.
+    for (let i = 0; corners.length < 4 && i < net.length; i++) {
+      const p0 = net[i], p1 = net[(i + 1) % net.length], m: Pt = [(p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2]
+      if (!corners.some(c => Math.hypot(c[0] - m[0], c[1] - m[1]) < 0.8)) corners.push(m)
+    }
+    const blocks = blockers(b, r.level)
+    corners.slice(0, 4).forEach((corner, i) => {
+      const dx = rc[0] - corner[0], dy = rc[1] - corner[1], dl = Math.hypot(dx, dy) || 1
+      const target: Pt = [rc[0] + dx / dl * dl * 0.6, rc[1] + dy / dl * dl * 0.6]
+      // Step in from the corner (and a little to each side) until the camera stands clear: inside the room,
+      // not in or right behind furniture or under a stair, with no wall between it and what it looks at.
+      let pos: Pt = [corner[0] + dx / dl * Math.min(0.45, dl * 0.25), corner[1] + dy / dl * Math.min(0.45, dl * 0.25)], best = -Infinity
+      for (let inset = Math.min(0.45, dl * 0.25); inset < dl * 0.75; inset += 0.15) for (const side of [0, 0.35, -0.35, 0.7, -0.7]) {
+        const c: Pt = [corner[0] + dx / dl * inset - dy / dl * side, corner[1] + dy / dl * inset + dx / dl * side]
+        if (!pointInPolygon(c, net)) continue
+        const score = clearance(c, target, blocks) - inset * 0.25 - Math.abs(side) * 0.15
+        if (score > best) { best = score; pos = c }
+      }
+      views.push({ id: i ? `room-${r.id}-${i + 1}` : `room-${r.id}`, label: `${r.name} · view ${i + 1}`, kind: 'interior', room: r.id, pos: [pos[0], pos[1], lv.elevation + 1.45], target: [target[0], target[1], lv.elevation + 1.2], fov: narrow ? 80 : 70 })
+    })
   }
   return views
+}
+
+/** What a camera must keep clear of on a level: furniture (footprints), stair flights and walls. */
+function blockers(b: Building, level: string) {
+  const SOFT = /^(rug|curtain|art|pendant|chandelier|mirror)$/
+  const boxes: Pt[][] = []
+  for (const f of b.furniture) {
+    if (f.level !== level || SOFT.test(f.type)) continue
+    const t = (f.rotation ?? 0) * Math.PI / 180, c = Math.cos(t), s = Math.sin(t), hw = f.w / 2, hd = f.d / 2
+    boxes.push([[-hw, -hd], [hw, -hd], [hw, hd], [-hw, hd]].map(([u, v]) => [f.x + u * c - v * s, f.y + u * s + v * c] as Pt))
+  }
+  for (const d of b.details) {
+    if (d.type !== 'stair' || d.level !== level || !d.a || !d.b) continue
+    const lv = levelOf(b, level), dx = d.b[0] - d.a[0], dy = d.b[1] - d.a[1], dl = Math.hypot(dx, dy) || 1
+    const ux = dx / dl, uy = dy / dl, w = (d.width ?? 1.1) * (d.style === 'straight' || !d.style ? 0.5 : 1.6) + 0.4, run = 0.28 * Math.max(4, lv.height / 0.17 - 1) * (d.style === 'straight' || !d.style ? 1 : 0.6) + 1
+    boxes.push([[d.a[0] - uy * w, d.a[1] + ux * w], [d.a[0] + uy * w, d.a[1] - ux * w], [d.a[0] + uy * w + ux * run, d.a[1] - ux * w + uy * run], [d.a[0] - uy * w + ux * run, d.a[1] + ux * w + uy * run]])
+  }
+  // The square a door leaf swings through, on both sides of the wall.
+  for (const o of b.openings) {
+    const w = b.walls.find(x => x.id === o.wall)
+    if (!w || w.level !== level || !/door/.test(o.type) || /garage|sliding/.test(o.type)) continue
+    const d = wallDir(w), c: Pt = [w.a[0] + d[0] * o.at, w.a[1] + d[1] * o.at], h = o.width / 2, n: Pt = [-d[1], d[0]], r = o.width
+    boxes.push([[c[0] - d[0] * h - n[0] * r, c[1] - d[1] * h - n[1] * r], [c[0] + d[0] * h - n[0] * r, c[1] + d[1] * h - n[1] * r], [c[0] + d[0] * h + n[0] * r, c[1] + d[1] * h + n[1] * r], [c[0] - d[0] * h + n[0] * r, c[1] - d[1] * h + n[1] * r]])
+  }
+  const walls = b.walls.filter(w => w.level === level).map(w => [w.a, w.b] as [Pt, Pt])
+  return { boxes, walls }
+}
+const cross = (a: Pt, b: Pt, c: Pt, d: Pt) => {
+  const o = (p: Pt, q: Pt, r: Pt) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
+  return o(a, b, c) * o(a, b, d) < 0 && o(c, d, a) * o(c, d, b) < 0
+}
+const segDist = (p: Pt, a: Pt, b: Pt) => { const dx = b[0] - a[0], dy = b[1] - a[1], l = dx * dx + dy * dy || 1, t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l)); return Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy) }
+/** How good a camera spot is: open space in front of the lens across the whole picture, and distance from walls.
+ * Very negative when a wall stands between the camera and what it looks at, or the camera is inside furniture. */
+function clearance(p: Pt, target: Pt, k: ReturnType<typeof blockers>) {
+  if (k.walls.some(([a, b]) => cross(p, target, a, b))) return -100
+  if (k.boxes.some(box => pointInPolygon(p, box))) return -50
+  let wallGap = 9
+  for (const [a, b] of k.walls) wallGap = Math.min(wallGap, segDist(p, a, b))
+  const boxEdges: [Pt, Pt][] = k.boxes.flatMap(bx => bx.map((a, i) => [a, bx[(i + 1) % bx.length]] as [Pt, Pt]))
+  const dx = target[0] - p[0], dy = target[1] - p[1], dl = Math.hypot(dx, dy) || 1
+  const free: number[] = []
+  // Rays across the whole picture (about 100° wide in 16:9). Furniture and door leaves count anywhere in it;
+  // walls only in the middle, since walls at the edges of a room photo are normal.
+  for (const deg of [-50, -38, -25, -12, 0, 12, 25, 38, 50]) {
+    const t = deg * Math.PI / 180, ux = (dx * Math.cos(t) - dy * Math.sin(t)) / dl, uy = (dx * Math.sin(t) + dy * Math.cos(t)) / dl
+    const edges = Math.abs(deg) <= 25 ? [...boxEdges, ...k.walls] : boxEdges
+    let f = 3
+    for (const len of [0.4, 0.7, 1.0, 1.5, 2.0, 3.0]) { const q: Pt = [p[0] + ux * len, p[1] + uy * len]; if (edges.some(([a, b]) => cross(p, q, a, b))) { f = len - 0.3; break } }
+    free.push(f)
+  }
+  const mean = free.reduce((x, y) => x + y, 0) / free.length
+  return mean + Math.min(...free) * 0.7 + Math.min(0, wallGap - 0.8) * 4
 }
 
 /** Draws each view with the realistic studio (textures, sky light, shadows, ambient occlusion) and returns JPEG data URLs. */
@@ -123,7 +197,9 @@ export const RENDER_MODELS = [
 ]
 export const VIDEO_MODEL = { id: 'bytedance-seedance-2-0-fast', tier: '720p', duration: 5 }
 
-export function renderPrompt(b: Building, v: View, style: string, withOriginal = false) {
+/** extra.match: an approved render of the same room from another angle follows the originals; extra.refs: how many of the
+ * user's own design reference images come after that. */
+export function renderPrompt(b: Building, v: View, style: string, withOriginal = false, extra: { match?: boolean; refs?: number } = {}) {
   const room = v.room ? b.rooms.find(r => r.id === v.room) : null
   const inside = v.kind === 'interior' || !!v.interior
   const subject = inside && room ? `the ${room.name.toLowerCase()} interior` : inside ? 'this interior' : v.ortho ? 'this architectural elevation of the house' : v.kind === 'custom' ? 'this view of the building' : 'the exterior of this house'
@@ -133,9 +209,11 @@ export function renderPrompt(b: Building, v: View, style: string, withOriginal =
   const own = style.trim() && !preset ? style.trim() : ''
   return [
     `Image 1 is an accurate 3D model view. Turn it into a photorealistic, professional architectural visualisation of ${subject}, with the quality of a V-Ray or Corona render by a top visualisation studio.`,
-    'GEOMETRY IS FIXED: keep exactly the same camera position, lens and framing, and exactly the same architecture: the same number of floors, the same walls, roof shape, gables, columns, arches, balconies, railings, stairs, every door and window in the same place and size, and the same furniture and objects in the same places. Do not add, remove, move or resize anything; do not add floors, windows, rooms, furniture, decor, plants, people or objects that are not in image 1. Keep the colours and materials of image 1. Only make it real.',
+    'GEOMETRY IS FIXED: keep exactly the same camera position, lens and framing, and exactly the same architecture: the same number of floors, the same walls, roof shape, gables, columns, arches, balconies, railings, stairs, every door and window in the same place and size, and the same furniture and objects in the same places. Do not add, remove, move or resize anything; do not add floors, windows, rooms, furniture, decor, plants, people or objects that are not in image 1. ' + (extra.refs ? 'The colours, materials and finishes come from the user\'s reference images below.' : 'Keep the colours and materials of image 1. Only make it real.'),
     own ? `THE USER'S INSTRUCTIONS, follow them exactly and completely, change nothing else and add no ideas of your own: "${own}"` : '',
     withOriginal ? 'Image 2 is the user\'s original photo of the real design: match its facade materials, colours, textures and finishes wherever they are visible, while keeping the geometry of image 1.' : '',
+    extra.match ? `Image ${withOriginal ? 3 : 2} is the approved render of this same room from another camera angle: this is the same room with the same design, so use exactly the same wall, ceiling and floor finishes, furniture, fabrics, colours, materials, lighting and decor as image ${withOriginal ? 3 : 2}, seen from the camera of image 1. Do not change, add or drop anything.` : '',
+    extra.refs ? (() => { const first = 2 + (withOriginal ? 1 : 0) + (extra.match ? 1 : 0), last = first + extra.refs - 1; return `${first === last ? `Image ${first} is` : `Images ${first}–${last} are`} the user's own design reference${first === last ? '' : 's'}: follow ${first === last ? 'it' : 'them'} exactly for the design style, furniture, materials, colours, textures, lighting and overall look, applied to the room and layout of image 1. Do not use your own design ideas.` })() : '',
     v.ortho ? 'Keep it a straight orthographic elevation with no perspective, every vertical and horizontal line straight, the building centred, a soft daylight and a light, clean background.' : '',
     `Materials and light: physically based materials (real stone, plaster, timber grain, brushed metal, reflective glass with subtle reflections, marble veining, fabric texture), global illumination, soft area-light shadows, ambient occlusion in corners, correct scale of every texture.${preset ? ` Look: ${style.trim()}, applied to the materials and light already in the model.` : ''}`,
     inside

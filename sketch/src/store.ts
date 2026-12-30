@@ -5,7 +5,7 @@ import { normalize } from './model'
 import type { Render, View } from './renders'
 
 export interface Message { id: string; role: 'user' | 'ai' | 'error'; text: string; images?: string[]; assumptions?: string[]; at: number }
-export interface Project { id: string; name: string; building: Building | null; versions: Building[]; messages: Message[]; thumb?: string; updatedAt: number; renders?: Render[]; customViews?: View[]; /** The user's original uploads (sketch, plan, elevation, photo), kept to check the model and guide renders. */ sources?: string[]; /** The first request, used by the design check. */ brief?: string; /** True once the user names the project themselves, so the AI never renames it. */ named?: boolean }
+export interface Project { id: string; name: string; building: Building | null; versions: Building[]; messages: Message[]; thumb?: string; updatedAt: number; renders?: Render[]; customViews?: View[]; /** The user's original uploads (sketch, plan, elevation, photo), kept to check the model and guide renders. */ sources?: string[]; /** The user's design reference images for renders (style, furniture, materials, colours). */ renderRefs?: string[]; /** The first request, used by the design check. */ brief?: string; /** True once the user names the project themselves, so the AI never renames it. */ named?: boolean }
 export interface ProjectMeta { id: string; name: string; thumb?: string; updatedAt: number; rooms: number; area?: number }
 
 const INDEX = 'sketcheaze.projects', KEY = (id: string) => `sketcheaze.p.${id}`

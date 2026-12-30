@@ -8,8 +8,9 @@ import { saveFilm } from './cloud'
 import { newId } from './store'
 
 /** Renders tab: pick views, choose a style, and turn the 3D model into photos and short videos. */
-export default function RenderPanel({ building, renders, customViews, name, projectId, sources, onAdd, onRemoveView, onNeed, onCharged }: {
+export default function RenderPanel({ building, renders, customViews, name, projectId, sources, styleRefs, onStyleRefs, onAdd, onRemoveView, onNeed, onCharged }: {
   building: Building; renders: Render[]; customViews: View[]; name: string; projectId: string; sources?: string[]
+  styleRefs: string[]; onStyleRefs: (refs: string[]) => void
   onAdd: (r: Render) => void; onRemoveView: (id: string) => void; onNeed: (code: string) => void; onCharged: () => void
 }) {
   const views = useMemo(() => [...customViews, ...autoViews(building)], [building, customViews])
@@ -34,7 +35,9 @@ export default function RenderPanel({ building, renders, customViews, name, proj
   const latest = (viewId: string, kind: 'image' | 'video') => [...renders].reverse().find(r => r.viewId === viewId && r.kind === kind && !r.film)
   const busy = Object.values(jobs).some(j => !j.error)
 
-  const runImage = async (v: View): Promise<Render | null> => {
+  // Another finished render of the same room, used so every angle of a room shows the very same design.
+  const sibling = (v: View, list: Render[] = renders) => v.room ? [...list].reverse().find(r => r.kind === 'image' && !r.film && r.viewId !== v.id && views.find(x => x.id === r.viewId)?.room === v.room) ?? null : null
+  const runImage = async (v: View, anchor: Render | null = sibling(v)): Promise<Render | null> => {
     const key = `${v.id}:image`
     setJobs(j => ({ ...j, [key]: { kind: 'image', s: 0 } }))
     try {
@@ -43,8 +46,10 @@ export default function RenderPanel({ building, renders, customViews, name, proj
       const m = RENDER_MODELS.find(x => x.label === model) ?? RENDER_MODELS[0]
       // For outside views, the user's original photo (not a drawing) guides the materials.
       const photo = !inside && sources?.length ? (await Promise.all(sources.map(async d => (await looksLikePhoto(d)) ? d : null))).find(Boolean) ?? null : null
-      const prompt = renderPrompt(building, v, style, !!photo)
-      const url = await generate({ modelId: m.id, prompt, aspect: '16:9', tier: m.tier, refImages: photo ? [full, photo] : [full] }, s => setJobs(j => ({ ...j, [key]: { kind: 'image', s } })))
+      const refs = styleRefs.slice(0, MAX_REFS)
+      const prompt = renderPrompt(building, v, style, !!photo, { match: !!anchor, refs: refs.length })
+      const images = [full, ...(photo ? [photo] : []), ...(anchor ? [anchor.url] : []), ...refs]
+      const url = await generate({ modelId: m.id, prompt, aspect: '16:9', tier: m.tier, refImages: images }, s => setJobs(j => ({ ...j, [key]: { kind: 'image', s } })))
       const r: Render = { id: newId(), viewId: v.id, label: v.label, kind: 'image', url, prompt: style, at: Date.now() }
       onAdd(r)
       setJobs(j => { const n = { ...j }; delete n[key]; return n })
@@ -71,8 +76,31 @@ export default function RenderPanel({ building, renders, customViews, name, proj
       setJobs(j => ({ ...j, [key]: { kind: 'video', s: 0, error: err.message } }))
     }
   }
-  const renderPicked = () => pool(views.filter(v => picked.has(v.id)), 4, runImage)
-  const renderAll = () => { setPicked(new Set(views.map(v => v.id))); return pool(views, 4, runImage) }
+  // Renders a set of views. For each room, the first angle is made first, then the other angles copy its design,
+  // so all four views of a room match (same furniture, finishes, colours and light).
+  const renderSet = async (list: View[]): Promise<(Render | null)[]> => {
+    const groups = new Map<string, View[]>()
+    for (const v of list) { const k = v.room ?? v.id; groups.set(k, [...(groups.get(k) ?? []), v]) }
+    const out = await pool([...groups.values()], 3, async g => {
+      let anchor = sibling(g[0])
+      const first = await runImage(g[0], anchor)
+      if (first && !anchor) anchor = first
+      const rest = await Promise.all(g.slice(1).map(v => runImage(v, anchor)))
+      return [first, ...rest]
+    })
+    return out.flat()
+  }
+  const renderPicked = () => renderSet(views.filter(v => picked.has(v.id)))
+  const renderAll = () => { setPicked(new Set(views.map(v => v.id))); return renderSet(views) }
+  const MAIN = /living|lounge|family|sitting|majlis|bed|master|kitchen|pantry|dining/i
+  const mainViews = views.filter(v => v.kind === 'interior' && v.room && MAIN.test(building.rooms.find(r => r.id === v.room)?.name ?? ''))
+  const renderMain = () => { setPicked(new Set(mainViews.map(v => v.id))); return renderSet(mainViews) }
+  const addRefs = async (files: FileList | null) => {
+    if (!files) return
+    const next = [...styleRefs]
+    for (const f of Array.from(files)) { if (next.length >= MAX_REFS) break; if (f.type.startsWith('image/')) next.push(await shrink(f)) }
+    onStyleRefs(next)
+  }
 
   // ---- walkthrough film: a first-person clip between each pair of neighbouring renders, joined into one video ----
   const stills = useMemo(() => { const m = new Map<string, Render>(); for (const r of renders) if (r.kind === 'image') m.set(r.viewId, r); return m }, [renders])
@@ -110,7 +138,7 @@ export default function RenderPanel({ building, renders, customViews, name, proj
   }
   const renderAllAndFilm = async () => {
     const missing = views.filter(v => !stills.has(v.id))
-    const made = await pool(missing, 4, runImage)
+    const made = await renderSet(missing)
     const fresh = new Map(stills); for (const r of made) if (r) fresh.set(r.viewId, r)
     await makeFilm(filmOrder(building, views, fresh))
   }
@@ -137,6 +165,18 @@ export default function RenderPanel({ building, renders, customViews, name, proj
         <button className="primary" onClick={renderAll} disabled={busy}>Render all {views.length} views</button>
       </div>
 
+      <section className="rrefs">
+        <div>
+          <h4>Your design references</h4>
+          <p className="fine">Add up to {MAX_REFS} images of the look you want (style, furniture, materials, colours, lighting). Every render follows them exactly, on your own layout.</p>
+        </div>
+        <div className="rrefs-list">
+          {styleRefs.map((r, i) => <span key={i}><img src={r} alt={`Reference ${i + 1}`} /><button className="link" onClick={() => onStyleRefs(styleRefs.filter((_, j) => j !== i))}>Remove</button></span>)}
+          {styleRefs.length < MAX_REFS && <label className="ghost sm rrefs-add">+ Add image<input type="file" accept="image/png,image/jpeg,image/webp" multiple hidden onChange={e => { addRefs(e.target.files); e.target.value = '' }} /></label>}
+        </div>
+        {mainViews.length > 0 && <button className="primary" disabled={busy} onClick={renderMain} title="Living, bedrooms, kitchen and dining: four matching views of each">Render main rooms · 4 views each ({mainViews.length})</button>}
+      </section>
+
       <section className="film">
         <div className="film-head">
           <div>
@@ -158,7 +198,7 @@ export default function RenderPanel({ building, renders, customViews, name, proj
           <div className="row"><b>{name} · walkthrough</b><span className="fine">{lastFilm.seconds ? `${lastFilm.seconds} s · ` : ''}{lastFilm.expires ? 'Download it now: it is kept for 6 hours.' : 'Saved to your account.'}</span><div className="grow" /><button className="primary sm" onClick={() => save(lastFilm)}>Download film</button></div>
         </div>}
       </section>
-      <p className="fine rnote">Each photo keeps your exact layout and takes about 20–60 seconds; all views render together. Turn any photo into a 5-second video, or make one walkthrough film from all of them above.</p>
+      <p className="fine rnote">Every room has four camera angles; the four views of a room are made to show exactly the same design. Each photo keeps your exact layout and takes about 20–60 seconds. Turn any photo into a 5-second video, or make one walkthrough film from all of them above.</p>
 
       <div className="vgrid">
         {views.map(v => {
@@ -205,6 +245,17 @@ export default function RenderPanel({ building, renders, customViews, name, proj
       )}
     </div>
   )
+}
+
+const MAX_REFS = 3
+
+/** Makes an uploaded reference image a JPEG of at most 1600 px, so it is quick to send and to keep. */
+async function shrink(f: File): Promise<string> {
+  const bmp = await createImageBitmap(f)
+  const k = Math.min(1, 1600 / Math.max(bmp.width, bmp.height))
+  const c = document.createElement('canvas'); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k)
+  c.getContext('2d')!.drawImage(bmp, 0, 0, c.width, c.height)
+  return c.toDataURL('image/jpeg', 0.88)
 }
 
 /** Runs fn over items, a few at a time, and keeps the results in order. */

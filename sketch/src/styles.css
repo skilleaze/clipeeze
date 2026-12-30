@@ -493,3 +493,12 @@ input.search { width: 100%; max-width: 360px; padding: 10px 14px; border-radius:
 .proj .saved { font-size: 12px; color: var(--mute); white-space: nowrap; }
 .proj .save { padding: 7px 12px; font-size: 13px; }
 @media (hover: none) { .card .acts { opacity: 1; } }
+
+/* Design references for renders */
+.rrefs { margin: 0 0 14px; padding: 14px 16px; border-radius: 18px; background: var(--card, #fff); box-shadow: var(--shadow); display: flex; flex-wrap: wrap; gap: 12px 18px; align-items: center; }
+.rrefs > div:first-child { flex: 1 1 260px; }
+.rrefs h4 { margin: 0 0 4px; }
+.rrefs-list { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+.rrefs-list span { display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.rrefs-list img { width: 88px; height: 62px; object-fit: cover; border-radius: 10px; border: 1px solid rgba(0,0,0,.1); }
+.rrefs-add { display: inline-flex; align-items: center; justify-content: center; height: 62px; padding: 0 14px; border: 1.5px dashed rgba(0,0,0,.25); border-radius: 10px; cursor: pointer; }
