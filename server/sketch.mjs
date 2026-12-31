@@ -374,7 +374,7 @@ export function sketchRoutes(limit) {
     const key = keyOf(req);
     if (!key) return res.status(503).json({ error: "Drawing isn't available yet. Please try again soon." });
     const b = req.body || {};
-    const prompt = typeof b.prompt === "string" ? b.prompt.trim().slice(0, 6000) : "";
+    const prompt = typeof b.prompt === "string" ? b.prompt.trim().slice(0, 14000) : "";
     const current = b.building && typeof b.building === "object" ? JSON.stringify(b.building) : "";
     if (current.length > 400_000) return res.status(400).json({ error: "This project is too large." });
     const images = (Array.isArray(b.images) ? b.images : []).slice(0, 10)

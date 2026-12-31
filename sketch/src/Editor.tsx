@@ -16,6 +16,7 @@ import type { View3DHandle } from './View3D'
 import { sheetSvg } from './sheet'
 import { designIssues } from './lint'
 import RenderPanel from './RenderPanel'
+import { dxfToImage, isDxf, isModel, modelToImages } from './cadImport'
 import type { Listener } from './voice'
 import { canListen, listen, speak, stopSpeaking } from './voice'
 
@@ -27,7 +28,7 @@ const LAZY = {
 }
 
 export interface Start { sketch?: string; prompt?: string }
-interface Attachment { id: string; role: AiImage['role']; data: string; name: string; video?: boolean }
+interface Attachment { id: string; role: AiImage['role']; data: string; name: string; video?: boolean; note?: string; cad?: string }
 
 const SUGGESTIONS = [
   'Make the 3D realistic: add columns, bands, balconies, steps, real finishes and the garden, wall and gate',
@@ -110,7 +111,8 @@ export default function Editor({ initial, start, signedIn, onSaved, onNeed, onCh
     const ctrl = new AbortController(); abort.current = ctrl
     try {
       const history = p.messages.filter(m => m.role === 'user').map(m => m.text).slice(-6)
-      const out = await draft({ prompt, images: images.map(({ role, data }) => ({ role, data })), building: sketch ? undefined : p.building ?? undefined, history }, s => setBusy(s), ctrl.signal)
+      const notes = images.map(i => i.note).filter(Boolean)
+      const out = await draft({ prompt: notes.length ? `${prompt || (sketch ? 'Convert my drawing into a measured plan.' : 'Use these references.')}\n\n${notes.join('\n\n')}` : prompt, images: images.map(({ role, data }) => ({ role, data })), building: sketch ? undefined : p.building ?? undefined, history }, s => setBusy(s), ctrl.signal)
       const next = normalize(out.building)
       if (p.building || p.named) next.name = p.name
       if (!next.walls.length) throw new ApiError("Claude couldn't find any walls. Try a clearer, straight-on photo of the sketch.")
@@ -175,7 +177,13 @@ export default function Editor({ initial, start, signedIn, onSaved, onNeed, onCh
     if (!files) return
     for (const f of Array.from(files).slice(0, 6)) {
       try {
-        if (f.type.startsWith('video/')) {
+        if (isDxf(f) || isModel(f)) {
+          setNote(`Reading ${f.name}…`)
+          const out = isDxf(f) ? await dxfToImage(f) : await modelToImages(f)
+          const role = (b ? 'reference' : 'sketch') as AiImage['role'], kind = isDxf(f) ? 'DXF' : '3D'
+          setAtts(a => [...a, ...out.images.map((d, i) => ({ id: newId(), role, data: d, name: f.name, note: i === 0 ? out.note : undefined, cad: kind }))].slice(0, 8))
+          setNote('')
+        } else if (f.type.startsWith('video/')) {
           const frames = await videoFrames(f)
           setAtts(a => [...a, ...frames.map(d => ({ id: newId(), role: 'frame' as const, data: d, name: f.name, video: true }))].slice(0, 8))
         } else if (f.type.startsWith('image/')) {
@@ -328,7 +336,7 @@ export default function Editor({ initial, start, signedIn, onSaved, onNeed, onCh
   return (
     <div className="editor">
       <aside className={sheet ? 'side open' : 'side'} onPaste={onPaste}>
-        {dragging && createPortal(<div className="dropzone"><div><b>Drop to attach</b><span>Images, PDF plans and videos</span></div></div>, document.body)}
+        {dragging && createPortal(<div className="dropzone"><div><b>Drop to attach</b><span>Images, GIFs, PDF plans, DXF drawings, GLB models and videos</span></div></div>, document.body)}
 
         <button className="handle" onClick={() => setSheet(o => !o)} aria-expanded={sheet}>
           <i />
@@ -377,7 +385,7 @@ export default function Editor({ initial, start, signedIn, onSaved, onNeed, onCh
           <button className="vb-end" onClick={endVoice} title="End voice mode" aria-label="End voice mode">✕</button>
         </div> : <div className="composer">
           {atts.length > 0 && <div className="atts">{atts.map(a => (
-            <span key={a.id} className="att">{a.data.startsWith('data:application/pdf') ? <span className="pdfchip">PDF</span> : <img src={a.data} alt="" />}<em>{a.role === 'sketch' ? 'Sketch' : a.role === 'frame' ? 'Video' : 'Reference'}</em><button onClick={() => setAtts(x => x.filter(y => y.id !== a.id))}>×</button></span>
+            <span key={a.id} className="att">{a.data.startsWith('data:application/pdf') ? <span className="pdfchip">PDF</span> : <img src={a.data} alt="" />}<em>{a.cad ?? (a.role === 'sketch' ? 'Sketch' : a.role === 'frame' ? 'Video' : 'Reference')}</em><button onClick={() => setAtts(x => x.filter(y => y.id !== a.id))}>×</button></span>
           ))}</div>}
           <textarea value={text} onChange={e => setText(e.target.value)} rows={3} disabled={busy !== null}
             placeholder={b ? 'Ask for a change: "move the kitchen to the back", "make bedroom 2 bigger", or add reference photos…' : 'Describe the building, or attach your sketch…'}
@@ -386,14 +394,14 @@ export default function Editor({ initial, start, signedIn, onSaved, onNeed, onCh
             <button className="icon" title="Attach a sketch, reference photo or video" onClick={() => file.current?.click()} disabled={busy !== null}>
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 11.5 12.5 20a5 5 0 0 1-7-7l9-9a3.5 3.5 0 0 1 5 5l-9 9a2 2 0 0 1-3-3l8-8" /></svg>
             </button>
-            <input ref={file} type="file" accept="image/*,video/*,application/pdf" multiple hidden onChange={e => { addFiles(e.target.files); e.target.value = '' }} />
+            <input ref={file} type="file" accept="image/*,video/*,application/pdf,.dxf,.glb,.gltf,.gif" multiple hidden onChange={e => { addFiles(e.target.files); e.target.value = '' }} />
             <button className={dictating ? 'icon mic on' : 'icon mic'} title={dictating ? 'Stop voice typing' : 'Voice typing: speak and it writes'} onClick={toggleDictate} disabled={busy !== null}>
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3" /></svg>
             </button>
             <button className="icon talk" title="Voice mode: talk to Sketcheaze and hear the answers" onClick={startVoice}>
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"><path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4" /></svg>
             </button>
-            <span className="fine">{dictating ? 'Listening… speak now' : 'Drop or paste images and PDFs here'}</span>
+            <span className="fine">{dictating ? 'Listening… speak now' : 'Drop images, PDFs, DXF or GLB files here'}</span>
             <div className="grow" />
             <button className="primary" onClick={send} disabled={busy !== null || (!text.trim() && !atts.length)}>{b ? 'Apply' : 'Draw plan'}</button>
           </div>
