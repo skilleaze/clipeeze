@@ -48,6 +48,9 @@
 - 2026-12-30 Wed 06:25 (technical): health check OK (home, robots.txt, all 3 sitemaps, /about, llms.txt, /guides, key pages, IndexNow key, Search Console file 200, all about 1 second; Tuesday's Abu Dhabi fact is live). All 127 page data blocks in the build are valid JSON; outside links in the guides (posteeze, sketcheaze, brandeeze, theeazegroup) answer 200.
 - 2026-12-30 Wed: added BreadcrumbList page data to /guides (Home > Guides, same as its visible trail). Logo width/height: no change needed, the CSS already fixes its height (30px, 26px on phones), so the page does not jump; changing all 126 pages would not help readers.
 - 2026-12-30 Wed: build and SEO check passed (126 pages), 1 page changed, live and checked on phone and computer size, IndexNow 200. Still held: Mangalore Kambala fact (see 29 Dec) for Friday or Monday.
+- 2026-12-31 Thu 06:25 (guide + own links): health check OK (home, robots.txt, all 3 sitemaps, /about, llms.txt, /guides with Wednesday's BreadcrumbList, 3 guides, key pages, IndexNow key, Search Console file 200, about 1 second). No Later guide opened (not allowed before 26 Jan 2027).
+- 2026-12-31 Thu: /guides/best-ai-social-media-manager gained a section "Make the posts before you schedule them" linking to /services/ai-reel-maker, ai-poster-maker and ai-video-generator (wording from services.mjs), plus a real description in place of the teaser line. /guides/best-digital-marketing-agency-in-mangalore gained a short section linking to /mangalore. dateModified and sitemap-guides lastmod set to 31 Dec. No prices added.
+- 2026-12-31 Thu: build and SEO check passed (126 pages), 2 pages changed, live, phone and computer size checked, IndexNow 200. Still held: Mangalore Kambala fact for Friday.
 
 ### Link ideas (December 2026, for Muneez to choose; nothing done)
 1. A free tool on clipeazy.com that people link to, such as a video size and length guide per platform, built from the studio's real model limits.
