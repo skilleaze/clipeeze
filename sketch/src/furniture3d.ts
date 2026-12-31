@@ -12,7 +12,8 @@ const roundCache = new Map<string, THREE.BufferGeometry>()
 
 export function buildFurniture(b: Building, f: Furniture, lights: { p: THREE.Vector3; kind: string }[]) {
   const lv = levelOf(b, f.level), z = lv.elevation
-  const g = new THREE.Group(); g.name = `${f.type} ${f.id}`
+  const g = new THREE.Group(); g.name = `${f.type} ${f.id}`; g.userData.furniture = f.id
+  if (/curtain|drape/.test(f.type.toLowerCase())) g.userData.curtain = f.id
   const a = (f.rotation || 0) * Math.PI / 180, ca = Math.cos(a), sa = Math.sin(a)
   const P = (u: number, v: number): Pt => [f.x + u * ca - v * sa, f.y + u * sa + v * ca]
   const M = (fin: Finish, tint?: string) => finishMaterial(fin, tint)

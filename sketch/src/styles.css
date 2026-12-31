@@ -502,3 +502,22 @@ input.search { width: 100%; max-width: 360px; padding: 10px 14px; border-radius:
 .rrefs-list span { display: flex; flex-direction: column; align-items: center; gap: 2px; }
 .rrefs-list img { width: 88px; height: 62px; object-fit: cover; border-radius: 10px; border: 1px solid rgba(0,0,0,.1); }
 .rrefs-add { display: inline-flex; align-items: center; justify-content: center; height: 62px; padding: 0 14px; border: 1.5px dashed rgba(0,0,0,.25); border-radius: 10px; cursor: pointer; }
+
+/* SketchUp-style edit tool */
+.modes .edit-on { background: #2f7df6; color: #fff; }
+.editbar { position: absolute; left: 50%; transform: translateX(-50%); bottom: 62px; z-index: 6; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; max-width: calc(100% - 24px); padding: 10px 12px; border-radius: 16px; background: rgba(255,255,255,.97); box-shadow: 0 10px 30px rgba(0,0,0,.18); font-size: 13px; }
+.editbar button { border: 1px solid rgba(0,0,0,.12); background: #fff; border-radius: 10px; padding: 6px 9px; font: inherit; cursor: pointer; white-space: nowrap; }
+.editbar button:hover { background: #f1f4f8; }
+.editbar .danger { color: #c62828; border-color: rgba(198,40,40,.35); }
+.editbar .eb-done { background: #111; color: #fff; border-color: #111; }
+.editbar .eb-name { font-size: 14px; }
+.editbar .eb-group { display: flex; gap: 4px; }
+.editbar .eb-size { display: flex; gap: 8px; }
+.editbar .eb-size label { display: flex; align-items: center; gap: 4px; color: #555; }
+.editbar .eb-size input { width: 58px; padding: 5px 6px; border: 1px solid rgba(0,0,0,.18); border-radius: 8px; font: inherit; }
+.editbar .eb-tip, .editbar .eb-hint { color: #666; margin: 0; }
+.editbar .eb-end { display: flex; gap: 4px; margin-left: auto; }
+.floorpad { position: absolute; right: 14px; top: 50%; transform: translateY(-50%); z-index: 5; display: flex; flex-direction: column; align-items: stretch; gap: 6px; }
+.floorpad button { border: 0; border-radius: 12px; padding: 10px 12px; background: rgba(255,255,255,.95); box-shadow: 0 4px 14px rgba(0,0,0,.18); font: inherit; font-weight: 600; cursor: pointer; }
+.floorpad span { text-align: center; font-size: 12px; font-weight: 600; color: #fff; text-shadow: 0 1px 3px rgba(0,0,0,.6); }
+@media (max-width: 700px) { .editbar { bottom: 120px; font-size: 12px; } .editbar .eb-size input { width: 48px; } .floorpad { top: auto; bottom: 150px; } }

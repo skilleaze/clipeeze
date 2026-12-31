@@ -38,7 +38,8 @@ function planBox(c: Pt, dir: Pt, length: number, depth: number, z0: number, z1: 
 }
 
 
-export interface WallSolid { a: Pt; b: Pt; t: number; level: string }
+/** door: the opening id of a door leaf, which only blocks the walker while that door is closed. */
+export interface WallSolid { a: Pt; b: Pt; t: number; level: string; door?: string }
 
 export function buildScene(b: Building, opts: BuildOpts = {}) {
   const root = new THREE.Group(); root.name = b.name || 'Building'
@@ -91,7 +92,7 @@ export function buildScene(b: Building, opts: BuildOpts = {}) {
 }
 
 function buildWall(b: Building, w: Wall, solids: WallSolid[]) {
-  const g = new THREE.Group(); g.name = `Wall ${w.id}`
+  const g = new THREE.Group(); g.name = `Wall ${w.id}`; g.userData.wall = w.id
   const lv = levelOf(b, w.level), z0 = lv.elevation, H = wallHeight(b, w)
   const d = wallDir(w), len = wallLength(w), t = w.thickness, ht = t / 2
   const ext0 = isJoined(b, w, w.a) ? ht : 0, ext1 = isJoined(b, w, w.b) ? ht : 0
@@ -118,6 +119,7 @@ function buildWall(b: Building, w: Wall, solids: WallSolid[]) {
     else piece(gs, ge, o.height, H, false)
     if (o.arch) g.add(archFill(w, o, z0, materials))
     if (o.type === 'window' || o.type === 'garage-door') solids.push({ a: at(gs), b: at(ge), t, level: w.level })
+    else if (o.type !== 'opening') solids.push({ a: at(gs), b: at(ge), t, level: w.level, door: o.id })
     g.add(buildOpening(b, w, o, z0))
     s = Math.max(s, ge)
   }
@@ -147,7 +149,7 @@ function archFill(w: Wall, o: Opening, z0: number, material: THREE.Material | TH
 }
 
 function buildOpening(b: Building, w: Wall, o: Opening, z0: number) {
-  const g = new THREE.Group(); g.name = `${o.type} ${o.id}`
+  const g = new THREE.Group(); g.name = `${o.type} ${o.id}`; g.userData.opening = o.id
   const d = wallDir(w), n: Pt = [-d[1], d[0]], t = w.thickness
   const M = b.materials
   const frameMat = finishMaterial(b.finishes.frame ?? (/^#[0-5]/.test(M.frame) ? 'charcoal' : 'smooth'), M.frame)
@@ -193,12 +195,17 @@ function buildOpening(b: Building, w: Wall, o: Opening, z0: number) {
   const leaves: { hinge: number; dirSign: number }[] = o.type === 'double-door' ? [{ hinge: s + fw, dirSign: 1 }, { hinge: e - fw, dirSign: -1 }] : o.hinge === 'end' ? [{ hinge: e - fw, dirSign: -1 }] : [{ hinge: s + fw, dirSign: 1 }]
   const leafW = o.type === 'double-door' ? (o.width - fw * 2) / 2 : o.width - fw * 2
   const doorMat = finishMaterial('wood', M.door)
-  for (const { hinge } of leaves) {
+  for (const { hinge, dirSign } of leaves) {
     const h = P(hinge, sw * (t / 2))
     const c: Pt = [h[0] + n[0] * sw * leafW / 2, h[1] + n[1] * sw * leafW / 2]
-    g.add(planBox(c, n, leafW, 0.045, bot, doorTop, doorMat, g.name))
+    // Each leaf hangs on a pivot at its hinge, so a click can swing it shut and open again.
+    const pivot = new THREE.Group(); pivot.name = `${g.name} leaf`; pivot.position.set(h[0], 0, -h[1])
+    const leaf = planBox(c, n, leafW, 0.045, bot, doorTop, doorMat, g.name)
     const handle = planBox([c[0] + n[0] * sw * (leafW / 2 - 0.08), c[1] + n[1] * sw * (leafW / 2 - 0.08)], n, 0.12, 0.08, bot + 1.0, bot + 1.03, finishMaterial('metal'), g.name)
-    g.add(handle)
+    for (const m of [leaf, handle]) { m.position.sub(pivot.position); pivot.add(m) }
+    const open = new THREE.Vector3(n[0] * sw, 0, -n[1] * sw), shut = new THREE.Vector3(d[0] * dirSign, 0, -d[1] * dirSign)
+    pivot.userData.door = { id: o.id, shut: new THREE.Quaternion().setFromUnitVectors(open, shut) }
+    g.add(pivot)
   }
   return g
 }

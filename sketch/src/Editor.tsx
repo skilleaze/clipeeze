@@ -353,7 +353,7 @@ export default function Editor({ initial, start, signedIn, onSaved, onNeed, onCh
                 onNeed={onNeed} onCharged={onCharged} />
           : tab === 'plan'
             ? <PlanView building={b} level={level} selected={sel} onSelect={setSel} furniture={furniture} />
-            : <View3D ref={view3d} building={b} roof={roof} furniture={furniture} name={p.name} maxLevel={cutIdx < 0 ? undefined : cutIdx} onReady={thumb => setP(x => x.thumb === thumb ? x : { ...x, thumb })} />}
+            : <View3D ref={view3d} building={b} roof={roof} furniture={furniture} name={p.name} maxLevel={cutIdx < 0 ? undefined : cutIdx} onReady={thumb => setP(x => x.thumb === thumb ? x : { ...x, thumb })} onChange={next => commit(next)} onUndo={undo} onRedo={redoIt} />}
 
           {b && tab === 'plan' && (wall || room) && (
             <div className="props">
