@@ -60,9 +60,32 @@ function bestVoice(lang: string) {
   return [...pool].sort((a, b) => score(b) - score(a))[0] ?? null
 }
 
-/** Reads text aloud; onDone runs when it finishes or is cancelled. */
+let playing: HTMLAudioElement | null = null, token = 0
+/** Reads text aloud in a natural voice from the server, or the device's own voice if that fails.
+ * onDone runs when it finishes or is stopped. */
 export function speak(text: string, onDone?: () => void, lang = navigator.language || 'en-US') {
-  if (!canSpeak() || !text.trim()) { onDone?.(); return }
+  stopSpeaking()
+  const mine = ++token
+  if (!text.trim()) { onDone?.(); return }
+  const english = /^en/i.test(lang)
+  ;(async () => {
+    try {
+      if (!english) throw new Error('device voice')
+      const { authHeaders } = await import('./api')
+      const r = await fetch('/api/sketch/say', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(await authHeaders()) }, body: JSON.stringify({ text }) })
+      if (!r.ok) throw new Error('no voice')
+      const url = URL.createObjectURL(await r.blob())
+      if (mine !== token) { URL.revokeObjectURL(url); return }
+      const a = new Audio(url); playing = a
+      const done = () => { URL.revokeObjectURL(url); if (playing === a) playing = null; if (mine === token) onDone?.() }
+      a.onended = done; a.onerror = done; a.onpause = () => { if (a.currentTime < (a.duration || 0) - 0.05) done() }
+      await a.play()
+    } catch { if (mine === token) deviceSpeak(text, onDone, lang) }
+  })()
+}
+
+function deviceSpeak(text: string, onDone?: () => void, lang = navigator.language || 'en-US') {
+  if (!canSpeak()) { onDone?.(); return }
   speechSynthesis.cancel()
   // Long replies are read in sentences: some browsers stop reading a single long utterance after ~15 s.
   const parts = text.replace(/\s+/g, ' ').match(/[^.!?]+[.!?]*/g) ?? [text]
@@ -76,4 +99,4 @@ export function speak(text: string, onDone?: () => void, lang = navigator.langua
     speechSynthesis.speak(u)
   }
 }
-export function stopSpeaking() { if (canSpeak()) speechSynthesis.cancel() }
+export function stopSpeaking() { token++; if (playing) { const a = playing; playing = null; a.onpause = null; a.pause() } if (canSpeak()) speechSynthesis.cancel() }

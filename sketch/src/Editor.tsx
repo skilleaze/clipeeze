@@ -226,7 +226,6 @@ export default function Editor({ initial, start, signedIn, onSaved, onNeed, onCh
   // reads the answer to you, then listens again.
   const [voice, setVoice] = useState<null | 'listening' | 'thinking' | 'speaking'>(null)
   const [heard, setHeard] = useState('')
-  const [vMini, setVMini] = useState(false)
   const vListen = useRef<Listener | null>(null), vTimer = useRef(0), spokenUpTo = useRef(0), voiceOn = useRef(false)
   const sendRef = useRef<(t: string) => void>(() => {}); sendRef.current = (t: string) => { run(t, atts); setAtts([]) }
   const startListening = () => {
@@ -330,17 +329,7 @@ export default function Editor({ initial, start, signedIn, onSaved, onNeed, onCh
     <div className="editor">
       <aside className={sheet ? 'side open' : 'side'} onPaste={onPaste}>
         {dragging && createPortal(<div className="dropzone"><div><b>Drop to attach</b><span>Images, PDF plans and videos</span></div></div>, document.body)}
-        {voice && createPortal(<div className={vMini ? 'voicemode mini' : 'voicemode'} onClick={voice === 'speaking' ? interrupt : undefined}>
-          <div className={`orb ${voice}`}><i /><i /><i /></div>
-          <p className="vm-state">{voice === 'listening' ? (heard ? 'Listening…' : 'Go ahead, I\'m listening') : voice === 'thinking' ? (busy !== null ? `Working on it… ${busy ? busy + 's' : ''}` : 'Thinking…') : 'Speaking · tap to interrupt'}</p>
-          {heard && <p className="vm-heard">“{heard}”</p>}
-          {atts.length > 0 && <p className="fine">{atts.length} attachment{atts.length > 1 ? 's' : ''} will go with what you say</p>}
-          <div className="vm-row">
-            {voice === 'speaking' && <button onClick={e => { e.stopPropagation(); interrupt() }}>Interrupt</button>}
-            <button onClick={e => { e.stopPropagation(); setVMini(m => !m) }}>{vMini ? 'Full screen' : 'Show the design'}</button>
-            <button className="vm-end" onClick={e => { e.stopPropagation(); endVoice() }}>End voice</button>
-          </div>
-        </div>, document.body)}
+
         <button className="handle" onClick={() => setSheet(o => !o)} aria-expanded={sheet}>
           <i />
           <span>{busy !== null ? <><span className="dots"><i /><i /><i /></span> {b ? 'Updating the design' : 'Drawing your plan'}… {busy > 0 ? `${busy}s` : ''}</> : <><b>Chat</b> · {p.messages.length ? `${p.messages.length} message${p.messages.length > 1 ? 's' : ''}` : 'ask for a plan or a change'}</>}</span>
@@ -377,7 +366,16 @@ export default function Editor({ initial, start, signedIn, onSaved, onNeed, onCh
         </div>
         {b && busy === null && <div className="chips"><button className="chk" onClick={() => { setSheet(false); check(b, p.sources ?? []) }}>{p.sources?.length ? '✓ Check against my original' : '✓ Check and refine the design'}</button>{SUGGESTIONS.slice(0, 4).map(s => <button key={s} onClick={() => { setText(s); setSheet(false) }}>{s}</button>)}</div>}
         </div>
-        <div className="composer">
+        {voice ? <div className="composer voicebar">
+          <div className={`vb-wave ${voice}`}><i /><i /><i /><i /><i /></div>
+          <div className="vb-text">
+            <b>{voice === 'listening' ? (heard ? 'Listening…' : "Listening. Go ahead.") : voice === 'thinking' ? (busy !== null ? `Working on it${busy ? ` · ${busy}s` : '…'}` : 'Thinking…') : 'Speaking'}</b>
+            {heard && <span>{heard}</span>}
+            {atts.length > 0 && <span className="fine">{atts.length} attachment{atts.length > 1 ? 's' : ''} will go with what you say</span>}
+          </div>
+          {voice === 'speaking' && <button className="ghost sm" onClick={interrupt}>Interrupt</button>}
+          <button className="vb-end" onClick={endVoice} title="End voice mode" aria-label="End voice mode">✕</button>
+        </div> : <div className="composer">
           {atts.length > 0 && <div className="atts">{atts.map(a => (
             <span key={a.id} className="att">{a.data.startsWith('data:application/pdf') ? <span className="pdfchip">PDF</span> : <img src={a.data} alt="" />}<em>{a.role === 'sketch' ? 'Sketch' : a.role === 'frame' ? 'Video' : 'Reference'}</em><button onClick={() => setAtts(x => x.filter(y => y.id !== a.id))}>×</button></span>
           ))}</div>}
@@ -399,7 +397,7 @@ export default function Editor({ initial, start, signedIn, onSaved, onNeed, onCh
             <div className="grow" />
             <button className="primary" onClick={send} disabled={busy !== null || (!text.trim() && !atts.length)}>{b ? 'Apply' : 'Draw plan'}</button>
           </div>
-        </div>
+        </div>}
       </aside>
 
       <section className="stage">

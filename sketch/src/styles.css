@@ -551,3 +551,17 @@ input.search { width: 100%; max-width: 360px; padding: 10px 14px; border-radius:
 .voicemode.mini .vm-state { font-size: 14px; margin: 0; }
 .voicemode.mini .vm-heard { font-size: 13px; }
 .voicemode.mini button { padding: 8px 14px; font-size: 13px; }
+/* Voice mode: a simple bar where the chat box is */
+.composer.voicebar { display: flex; align-items: center; gap: 12px; min-height: 92px; }
+.vb-wave { display: flex; align-items: center; gap: 4px; height: 34px; flex: none; }
+.vb-wave i { width: 5px; height: 10px; border-radius: 4px; background: var(--ink, #0b1730); opacity: .75; }
+.vb-wave.listening i { background: #ff7a59; animation: vbwave 1s ease-in-out infinite; }
+.vb-wave.speaking i { animation: vbwave .55s ease-in-out infinite; }
+.vb-wave.thinking i { animation: vbdot 1.2s ease-in-out infinite; height: 7px; width: 7px; }
+.vb-wave i:nth-child(2) { animation-delay: .1s } .vb-wave i:nth-child(3) { animation-delay: .2s } .vb-wave i:nth-child(4) { animation-delay: .3s } .vb-wave i:nth-child(5) { animation-delay: .4s }
+@keyframes vbwave { 0%,100% { height: 8px } 50% { height: 30px } }
+@keyframes vbdot { 0%,100% { opacity: .25 } 50% { opacity: 1 } }
+.vb-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.vb-text span { font-size: 14px; color: var(--ink2, #444); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
+.vb-end { flex: none; width: 38px; height: 38px; border-radius: 50%; border: 0; background: rgba(11,23,48,.08); font-size: 15px; cursor: pointer; }
+.vb-end:hover { background: rgba(11,23,48,.15); }

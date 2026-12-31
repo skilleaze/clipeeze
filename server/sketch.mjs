@@ -3,6 +3,7 @@
 // Charged through the shared Clipeazy wallet like every other studio feature.
 import express from "express";
 import { jsonrepair } from "jsonrepair";
+import { audioReady, speakWith } from "./audio.mjs";
 import { randomUUID } from "node:crypto";
 import { billingOn, platform, charge, settle, refund, rpc, claudeCostUSD, claudeHoldUSD, userOf, withAnthropicBackup, SKETCH_MIN_MARKUP } from "./billing.mjs";
 
@@ -349,6 +350,18 @@ for (const sig of ["SIGTERM", "SIGINT"]) process.once(sig, () => {
 
 export function sketchRoutes(limit) {
   const r = express.Router();
+  // Voice mode: the answer read aloud in a natural voice (Cecily, warm and friendly). The browser's own voice is used if this fails.
+  r.post("/say", limit(40, 60_000), express.json({ limit: "64kb" }), async (req, res) => {
+    const text = String(req.body?.text || "").replace(/\s+/g, " ").trim().slice(0, 900);
+    if (!text) return res.status(400).json({ error: "Nothing to say." });
+    if (!audioReady()) return res.status(503).json({ error: "Voice isn't available." });
+    const user = billingOn ? await userOf(req).catch(() => null) : { id: "dev" };
+    if (!user) return res.status(401).json({ error: "Please sign in.", code: "signin" });
+    try {
+      const out = await speakWith("41f17b4ebd334ac99a91c2aada5f86d7", text, false);
+      res.set({ "Content-Type": "audio/mpeg", "Cache-Control": "no-store" }).send(out.buf);
+    } catch (e) { console.error("sketch say:", e.message); res.status(502).json({ error: "Voice failed." }) }
+  });
 
   r.get("/info", (_req, res) => res.json({ ok: true, billing: billingOn, models: MODELS }));
   r.get("/trial", limit(120, 60_000), async (req, res) => {
