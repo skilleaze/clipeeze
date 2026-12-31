@@ -1,5 +1,6 @@
 import { fileToPdf } from './upload'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import type { AiImage } from './api'
 import { ApiError, download, draft, fileName, fileToImage, shrinkImage, svgToPng, videoFrames } from './api'
 import { captureViews, frontOf } from './renders'
@@ -15,6 +16,8 @@ import type { View3DHandle } from './View3D'
 import { sheetSvg } from './sheet'
 import { designIssues } from './lint'
 import RenderPanel from './RenderPanel'
+import type { Listener } from './voice'
+import { canListen, listen, speak, stopSpeaking } from './voice'
 
 // Retry once: a dropped connection can fail a single load.
 const once = <T,>(f: () => Promise<T>) => () => f().catch(() => new Promise<T>((ok, bad) => setTimeout(() => f().then(ok, bad), 800)))
@@ -186,6 +189,90 @@ export default function Editor({ initial, start, signedIn, onSaved, onNeed, onCh
     }
   }
 
+  // ---- Dropping, pasting, dictating and talking ----
+  const [dragging, setDragging] = useState(false)
+  const dragDepth = useRef(0)
+  const addRef2 = useRef(addFiles); addRef2.current = addFiles
+  // Drop files anywhere on the page (chat, plan or 3D): they are attached to the next message.
+  const busyRef = useRef(busy); busyRef.current = busy
+  useEffect(() => {
+    const files = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files')
+    const enter = (e: DragEvent) => { if (!files(e)) return; e.preventDefault(); dragDepth.current++; setDragging(true) }
+    const over = (e: DragEvent) => { if (files(e)) e.preventDefault() }
+    const leave = (e: DragEvent) => { if (!files(e)) return; if (--dragDepth.current <= 0) { dragDepth.current = 0; setDragging(false) } }
+    const drop = (e: DragEvent) => { if (!files(e)) return; e.preventDefault(); dragDepth.current = 0; setDragging(false); if (busyRef.current === null && e.dataTransfer) addRef2.current(e.dataTransfer.files) }
+    window.addEventListener('dragenter', enter); window.addEventListener('dragover', over); window.addEventListener('dragleave', leave); window.addEventListener('drop', drop)
+    return () => { window.removeEventListener('dragenter', enter); window.removeEventListener('dragover', over); window.removeEventListener('dragleave', leave); window.removeEventListener('drop', drop) }
+  }, [])
+  const onPaste = (e: React.ClipboardEvent) => {
+    const files = e.clipboardData?.files
+    if (files?.length) { e.preventDefault(); addFiles(files) }
+  }
+  // Dictation: the mic button writes what you say into the box.
+  const [dictating, setDictating] = useState(false)
+  const dict = useRef<Listener | null>(null)
+  const toggleDictate = () => {
+    if (dict.current) { dict.current.stop(); dict.current = null; setDictating(false); return }
+    if (!canListen()) { setNote('Voice typing needs Chrome, Edge or Safari.'); return }
+    const before = text.trim()
+    dict.current = listen({
+      onText: (f, i) => setText([before, f, i].filter(Boolean).join(' ')),
+      onError: m => { setNote(m); dict.current = null; setDictating(false) },
+      onEnd: () => { dict.current = null; setDictating(false) },
+    })
+    setDictating(!!dict.current)
+  }
+  // Voice mode: talk, and it answers out loud, like a call. You speak, it sends after a short pause,
+  // reads the answer to you, then listens again.
+  const [voice, setVoice] = useState<null | 'listening' | 'thinking' | 'speaking'>(null)
+  const [heard, setHeard] = useState('')
+  const [vMini, setVMini] = useState(false)
+  const vListen = useRef<Listener | null>(null), vTimer = useRef(0), spokenUpTo = useRef(0), voiceOn = useRef(false)
+  const sendRef = useRef<(t: string) => void>(() => {}); sendRef.current = (t: string) => { run(t, atts); setAtts([]) }
+  const startListening = () => {
+    if (!voiceOn.current) return
+    setHeard(''); setVoice('listening')
+    vListen.current?.stop()
+    vListen.current = listen({
+      onText: (f, i) => {
+        const all = [f, i].filter(Boolean).join(' ')
+        setHeard(all)
+        clearTimeout(vTimer.current)
+        // A pause of about 1.6 s ends your turn.
+        if (all) vTimer.current = window.setTimeout(() => {
+          vListen.current?.stop(); vListen.current = null
+          if (/^(stop|end|exit|goodbye|bye)( voice| voice mode)?[.!]?$/i.test(all.trim())) { endVoice(); return }
+          setVoice('thinking'); speak('On it.'); sendRef.current(all)
+        }, 1600)
+      },
+      onError: m => { setNote(m); endVoice() },
+    })
+    if (!vListen.current) { setNote('Voice mode needs Chrome, Edge or Safari.'); endVoice() }
+  }
+  const startVoice = () => {
+    if (!canListen()) { setNote('Voice mode needs Chrome, Edge or Safari.'); return }
+    dict.current?.stop(); voiceOn.current = true; spokenUpTo.current = p.messages.length
+    startListening()
+  }
+  const endVoice = () => { voiceOn.current = false; clearTimeout(vTimer.current); vListen.current?.stop(); vListen.current = null; stopSpeaking(); setVoice(null); setHeard('') }
+  const interrupt = () => { stopSpeaking(); startListening() }
+  // Paste works anywhere on the page, not only in the box.
+  const addRef = useRef(addFiles); addRef.current = addFiles
+  useEffect(() => {
+    const h = (e: ClipboardEvent) => { if ((e.target as HTMLElement)?.closest?.('aside.side, input, textarea')) return; const f = e.clipboardData?.files; if (f?.length) { e.preventDefault(); addRef.current(f) } }
+    document.addEventListener('paste', h); return () => document.removeEventListener('paste', h)
+  }, [])
+  useEffect(() => () => { voiceOn.current = false; vListen.current?.stop(); dict.current?.stop(); stopSpeaking() }, [])
+  // When the answer arrives, read it out, then listen again.
+  useEffect(() => {
+    if (!voiceOn.current || voice !== 'thinking' || busy !== null) return
+    const fresh = p.messages.slice(spokenUpTo.current).filter(m => m.role === 'ai' || m.role === 'error')
+    if (!fresh.length) return
+    spokenUpTo.current = p.messages.length
+    setVoice('speaking')
+    speak(fresh.map(m => m.text).join(' '), () => { if (voiceOn.current) startListening() })
+  }, [busy, p.messages, voice]) // eslint-disable-line react-hooks/exhaustive-deps
+
   const undo = () => setP(x => { const prev = x.versions[x.versions.length - 1]; if (!prev) return x; if (x.building) setRedo(r => [...r, x.building!]); return { ...x, building: prev, versions: x.versions.slice(0, -1), updatedAt: Date.now() } })
   const redoIt = () => { const next = redo[redo.length - 1]; if (!next) return; setRedo(r => r.slice(0, -1)); setP(x => ({ ...x, versions: x.building ? [...x.versions, x.building] : x.versions, building: next, updatedAt: Date.now() })) }
 
@@ -241,7 +328,19 @@ export default function Editor({ initial, start, signedIn, onSaved, onNeed, onCh
 
   return (
     <div className="editor">
-      <aside className={sheet ? 'side open' : 'side'}>
+      <aside className={sheet ? 'side open' : 'side'} onPaste={onPaste}>
+        {dragging && createPortal(<div className="dropzone"><div><b>Drop to attach</b><span>Images, PDF plans and videos</span></div></div>, document.body)}
+        {voice && createPortal(<div className={vMini ? 'voicemode mini' : 'voicemode'} onClick={voice === 'speaking' ? interrupt : undefined}>
+          <div className={`orb ${voice}`}><i /><i /><i /></div>
+          <p className="vm-state">{voice === 'listening' ? (heard ? 'Listening…' : 'Go ahead, I\'m listening') : voice === 'thinking' ? (busy !== null ? `Working on it… ${busy ? busy + 's' : ''}` : 'Thinking…') : 'Speaking · tap to interrupt'}</p>
+          {heard && <p className="vm-heard">“{heard}”</p>}
+          {atts.length > 0 && <p className="fine">{atts.length} attachment{atts.length > 1 ? 's' : ''} will go with what you say</p>}
+          <div className="vm-row">
+            {voice === 'speaking' && <button onClick={e => { e.stopPropagation(); interrupt() }}>Interrupt</button>}
+            <button onClick={e => { e.stopPropagation(); setVMini(m => !m) }}>{vMini ? 'Full screen' : 'Show the design'}</button>
+            <button className="vm-end" onClick={e => { e.stopPropagation(); endVoice() }}>End voice</button>
+          </div>
+        </div>, document.body)}
         <button className="handle" onClick={() => setSheet(o => !o)} aria-expanded={sheet}>
           <i />
           <span>{busy !== null ? <><span className="dots"><i /><i /><i /></span> {b ? 'Updating the design' : 'Drawing your plan'}… {busy > 0 ? `${busy}s` : ''}</> : <><b>Chat</b> · {p.messages.length ? `${p.messages.length} message${p.messages.length > 1 ? 's' : ''}` : 'ask for a plan or a change'}</>}</span>
@@ -290,7 +389,13 @@ export default function Editor({ initial, start, signedIn, onSaved, onNeed, onCh
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 11.5 12.5 20a5 5 0 0 1-7-7l9-9a3.5 3.5 0 0 1 5 5l-9 9a2 2 0 0 1-3-3l8-8" /></svg>
             </button>
             <input ref={file} type="file" accept="image/*,video/*,application/pdf" multiple hidden onChange={e => { addFiles(e.target.files); e.target.value = '' }} />
-            <span className="fine">{b ? 'Photos and videos are used as references' : 'Your sketch is read by Claude'}</span>
+            <button className={dictating ? 'icon mic on' : 'icon mic'} title={dictating ? 'Stop voice typing' : 'Voice typing: speak and it writes'} onClick={toggleDictate} disabled={busy !== null}>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3" /></svg>
+            </button>
+            <button className="icon talk" title="Voice mode: talk to Sketcheaze and hear the answers" onClick={startVoice}>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"><path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4" /></svg>
+            </button>
+            <span className="fine">{dictating ? 'Listening… speak now' : 'Drop or paste images and PDFs here'}</span>
             <div className="grow" />
             <button className="primary" onClick={send} disabled={busy !== null || (!text.trim() && !atts.length)}>{b ? 'Apply' : 'Draw plan'}</button>
           </div>

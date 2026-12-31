@@ -521,3 +521,33 @@ input.search { width: 100%; max-width: 360px; padding: 10px 14px; border-radius:
 .floorpad button { border: 0; border-radius: 12px; padding: 10px 12px; background: rgba(255,255,255,.95); box-shadow: 0 4px 14px rgba(0,0,0,.18); font: inherit; font-weight: 600; cursor: pointer; }
 .floorpad span { text-align: center; font-size: 12px; font-weight: 600; color: #fff; text-shadow: 0 1px 3px rgba(0,0,0,.6); }
 @media (max-width: 700px) { .editbar { bottom: 120px; font-size: 12px; } .editbar .eb-size input { width: 48px; } .floorpad { top: auto; bottom: 150px; } }
+
+/* Drop, voice typing and voice mode */
+.dropzone { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; background: rgba(11,23,48,.35); backdrop-filter: blur(4px); pointer-events: none; }
+.dropzone > div { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 34px 46px; border-radius: 24px; border: 2.5px dashed #fff; background: rgba(11,23,48,.55); color: #fff; font-size: 15px; }
+.dropzone b { font-size: 20px; }
+.composer .icon.mic.on { background: #e5484d; color: #fff; animation: micpulse 1.4s ease-in-out infinite; }
+@keyframes micpulse { 0%,100% { box-shadow: 0 0 0 0 rgba(229,72,77,.45); } 50% { box-shadow: 0 0 0 8px rgba(229,72,77,0); } }
+.voicemode { position: fixed; inset: 0; z-index: 70; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; padding: 24px; background: radial-gradient(circle at 50% 40%, #1b2b55, #0b1730 70%); color: #fff; text-align: center; }
+.voicemode .orb { position: relative; width: 170px; height: 170px; }
+.voicemode .orb i { position: absolute; inset: 0; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #ffb199, #ff7a59 45%, #c2410c); opacity: .9; }
+.voicemode .orb i:nth-child(2) { transform: scale(1.18); opacity: .25; }
+.voicemode .orb i:nth-child(3) { transform: scale(1.4); opacity: .12; }
+.voicemode .orb.listening i { animation: orbbreath 2.2s ease-in-out infinite; }
+.voicemode .orb.listening i:nth-child(2) { animation-delay: .25s; } .voicemode .orb.listening i:nth-child(3) { animation-delay: .5s; }
+.voicemode .orb.thinking i:first-child { animation: orbspin 1.6s linear infinite; background: conic-gradient(#ff7a59, #ffd2c2, #ff7a59); }
+.voicemode .orb.speaking i { animation: orbtalk .5s ease-in-out infinite alternate; }
+@keyframes orbbreath { 0%,100% { transform: scale(1); } 50% { transform: scale(1.08); } }
+@keyframes orbspin { to { transform: rotate(360deg); } }
+@keyframes orbtalk { from { transform: scale(.96); } to { transform: scale(1.1); } }
+.voicemode .vm-state { font-size: 18px; font-weight: 600; margin: 8px 0 0; }
+.voicemode .vm-heard { max-width: 620px; font-size: 17px; line-height: 1.45; opacity: .85; margin: 0; }
+.voicemode .vm-row { display: flex; gap: 10px; margin-top: 10px; }
+.voicemode button { border: 0; border-radius: 999px; padding: 12px 22px; font: inherit; font-weight: 600; cursor: pointer; background: rgba(255,255,255,.15); color: #fff; }
+.voicemode .vm-end { background: #e5484d; }
+.voicemode .fine { color: rgba(255,255,255,.7); }
+.voicemode.mini { inset: auto 16px 16px auto; width: 300px; padding: 16px; gap: 8px; border-radius: 22px; box-shadow: 0 18px 50px rgba(0,0,0,.35); }
+.voicemode.mini .orb { width: 64px; height: 64px; }
+.voicemode.mini .vm-state { font-size: 14px; margin: 0; }
+.voicemode.mini .vm-heard { font-size: 13px; }
+.voicemode.mini button { padding: 8px 14px; font-size: 13px; }
