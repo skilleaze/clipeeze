@@ -51,6 +51,9 @@
 - 2026-12-31 Thu 06:25 (guide + own links): health check OK (home, robots.txt, all 3 sitemaps, /about, llms.txt, /guides with Wednesday's BreadcrumbList, 3 guides, key pages, IndexNow key, Search Console file 200, about 1 second). No Later guide opened (not allowed before 26 Jan 2027).
 - 2026-12-31 Thu: /guides/best-ai-social-media-manager gained a section "Make the posts before you schedule them" linking to /services/ai-reel-maker, ai-poster-maker and ai-video-generator (wording from services.mjs), plus a real description in place of the teaser line. /guides/best-digital-marketing-agency-in-mangalore gained a short section linking to /mangalore. dateModified and sitemap-guides lastmod set to 31 Dec. No prices added.
 - 2026-12-31 Thu: build and SEO check passed (126 pages), 2 pages changed, live, phone and computer size checked, IndexNow 200. Still held: Mangalore Kambala fact for Friday.
+- 2027-01-01 Fri 06:25 (something real on the 3 main pages): health check OK (home, robots.txt, all 3 sitemaps, /about, llms.txt, /guides, key pages, IndexNow key, Search Console file 200, about 1 second; Thursday's guide section is live).
+- 2027-01-01 Fri: held Mangalore fact published (Kambala buffalo races Nov to Mar, Kadri Kambala linked to the Manjunatha Temple; source re-read: karnatakatourism.org/events/kambala-festival) on /mangalore/ai-video-generator, ai-image-generator and text-to-video-ai, the three biggest keywords. No prices, examples or photos added (no real examples yet, prices need Muneez's yes).
+- 2027-01-01 Fri: build and SEO check passed (126 pages), 3 pages changed, live, phone and computer size checked, IndexNow 200. Next: Dubai vs Abu Dhabi overlap pair (0.71) needs a checked Dubai fact.
 
 ### Link ideas (December 2026, for Muneez to choose; nothing done)
 1. A free tool on clipeazy.com that people link to, such as a video size and length guide per platform, built from the studio's real model limits.
