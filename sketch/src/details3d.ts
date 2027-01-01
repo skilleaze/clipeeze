@@ -171,8 +171,10 @@ export function buildDetails(b: Building, root: THREE.Group, levelIds: Set<strin
           // Floor finish on top.
           const top = new THREE.Mesh(new THREE.ShapeGeometry(shape), finishMaterial(b.finishes.floor ?? 'tile')); top.geometry.rotateX(-Math.PI / 2); top.position.y = z + 0.004; top.receiveShadow = true; g.add(top)
         } else {
-          // Canopy fascia so its edge reads as a solid slab.
-          for (let i = 0; i < poly.length; i++) { const a = poly[i], c = poly[(i + 1) % poly.length]; if (len(a, c) < 0.1) continue; const out = polygonArea(poly) > 0 ? -1 : 1; g.add(lbox(frame(mid(a, c), z - t - 0.02, dirOf(a, c), out as 1 | -1), -len(a, c) / 2 - 0.02, len(a, c) / 2 + 0.02, 0, t + 0.04, 0, 0.03, finishMaterial('charcoal'), 'Canopy fascia')) }
+          // Canopy fascia so its edge reads as a solid slab. A slab inside the house (a stair landing, a mezzanine) keeps its own plain edge.
+          const c0 = centroidOf(poly), stairsMeet = b.details.some(o => o.type === 'stair' && o.a && o.level === d.level && Math.abs((o.z ?? 0) - (d.z ?? 0)) < 0.05 && (o.z ?? 0) > 0.3 && poly.some((p, i) => segDist(o.a!, p, poly[(i + 1) % poly.length]) < 0.3))
+          const inside = stairsMeet || b.rooms.some(r => r.level === d.level && pointInPolygon(c0, r.polygon))
+          if (!inside) for (let i = 0; i < poly.length; i++) { const a = poly[i], c = poly[(i + 1) % poly.length]; if (len(a, c) < 0.1) continue; const out = polygonArea(poly) > 0 ? -1 : 1; g.add(lbox(frame(mid(a, c), z - t - 0.02, dirOf(a, c), out as 1 | -1), -len(a, c) / 2 - 0.02, len(a, c) / 2 + 0.02, 0, t + 0.04, 0, 0.03, finishMaterial('charcoal'), 'Canopy fascia')) }
           if (d.light) for (const p of poly) lights.push({ p: V3(mid(p, centroidOf(poly)), z - t - 0.05), kind: 'down' })
         }
         break
