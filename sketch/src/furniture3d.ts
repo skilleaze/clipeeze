@@ -20,6 +20,8 @@ export function buildFurniture(b: Building, f: Furniture, lights: { p: THREE.Vec
   // Accent colour from the item, else the house palette.
   const upholstery = f.finish && ['fabric', 'velvet', 'leather', 'linen'].includes(f.finish) ? M(f.finish, f.color) : M('fabric', f.color ?? '#cfc8bc')
   const woodM = f.finish && ['wood', 'walnut', 'oak', 'lacquer'].includes(f.finish) ? M(f.finish, f.color) : M('walnut')
+  // Beds and chairs given a wood finish are built in that wood; cushions and bedding stay soft.
+  const inWood = f.finish && ['wood', 'walnut', 'oak'].includes(f.finish), frameM = inWood ? woodM : upholstery
   const stoneM = M('marble'), metalM = M('gold', '#b89a62'), darkM = M('charcoal'), ceramic = M('lacquer', '#fbfbf9')
 
   const mesh = (geo: THREE.BufferGeometry, mat: THREE.Material, u: number, v: number, h: number) => {
@@ -45,11 +47,18 @@ export function buildFurniture(b: Building, f: Furniture, lights: { p: THREE.Vec
 
   if (/bed/.test(t) && !/bedside|side table/.test(t)) {
     // Bed: plinth, mattress, duvet, upholstered headboard, pillows, throw; nightstands with lamps where there is room.
-    B(-hw, -hd, hw, hd - 0.12, 0.08, 0.3, upholstery, 0.03)
+    B(-hw, -hd, hw, hd - 0.12, 0.08, 0.3, frameM, inWood ? 0.01 : 0.03)
     B(-hw + 0.04, -hd + 0.03, hw - 0.04, hd - 0.16, 0.3, 0.52, M('linen', '#f4f1ec'), 0.06)
     B(-hw + 0.01, -hd + 0.01, hw - 0.01, hd - 0.75, 0.48, 0.56, M('linen', '#e9e4dc'), 0.05)
-    B(-hw + 0.02, -hd + 0.05, hw - 0.02, -hd + 0.55, 0.53, 0.58, M('fabric', f.color ?? '#8e8a7f'), 0.02)
-    B(-hw - 0.1, hd - 0.12, hw + 0.1, hd, 0.08, 1.25, upholstery, 0.05)
+    B(-hw + 0.02, -hd + 0.05, hw - 0.02, -hd + 0.55, 0.53, 0.58, M('fabric', inWood ? '#b7a488' : f.color ?? '#8e8a7f'), 0.02)
+    if (inWood) {
+      // Framed timber headboard: posts, rails and three recessed panels.
+      const L = hw * 2 + 0.2, n = f.w > 1.3 ? 3 : 2, pw = (L - 0.08 * (n + 1)) / n
+      B(-hw - 0.1, hd - 0.06, hw + 0.1, hd, 0.08, 1.2, woodM)
+      for (let i = 0; i <= n; i++) { const u = -hw - 0.1 + i * (pw + 0.08); B(u, hd - 0.1, u + 0.08, hd - 0.05, 0.08, 1.2, woodM) }
+      for (const [h0, h1] of [[1.12, 1.2], [0.55, 0.63]]) B(-hw - 0.1, hd - 0.1, hw + 0.1, hd - 0.05, h0, h1, woodM)
+      B(-hw - 0.12, hd - 0.12, hw + 0.12, hd, 1.2, 1.25, woodM)
+    } else B(-hw - 0.1, hd - 0.12, hw + 0.1, hd, 0.08, 1.25, upholstery, 0.05)
     const np = f.w > 1.3 ? 2 : 1, pw = (f.w - 0.3) / np
     for (let i = 0; i < np; i++) { const u0 = -hw + 0.12 + i * (pw + 0.06); B(u0, hd - 0.6, u0 + pw, hd - 0.18, 0.5, 0.68, M('linen', '#ffffff'), 0.07); B(u0 + 0.08, hd - 0.68, u0 + pw - 0.08, hd - 0.42, 0.52, 0.7, M('velvet', '#b9a07a'), 0.06) }
     for (const s of [-1, 1]) {
@@ -72,7 +81,11 @@ export function buildFurniture(b: Building, f: Furniture, lights: { p: THREE.Vec
   } else if (/stool/.test(t)) {
     C(0, 0, 0.02, 0.02, 0, 0.62, metalM, 10); C(0, 0, 0.2, 0.2, 0.0, 0.02, metalM); C(0, 0, Math.min(hw, hd), Math.min(hw, hd), 0.62, 0.68, upholstery)
   } else if (/chair/.test(t)) {
-    B(-hw + 0.02, -hd + 0.02, hw - 0.02, hd - 0.04, 0.42, 0.5, upholstery, 0.03); B(-hw + 0.02, hd - 0.07, hw - 0.02, hd, 0.5, 0.92, upholstery, 0.03)
+    if (inWood) {
+      B(-hw + 0.02, -hd + 0.02, hw - 0.02, hd - 0.04, 0.42, 0.45, woodM, 0.01); B(-hw + 0.04, -hd + 0.04, hw - 0.04, hd - 0.08, 0.45, 0.49, M('linen', '#e4d9c6'), 0.015)
+      for (const u of [-hw + 0.04, hw - 0.04]) C(u, hd - 0.05, 0.018, 0.018, 0.42, 0.94, woodM, 10)
+      for (const h of [0.6, 0.72, 0.84]) B(-hw + 0.04, hd - 0.06, hw - 0.04, hd - 0.035, h, h + 0.07, woodM, 0.005)
+    } else { B(-hw + 0.02, -hd + 0.02, hw - 0.02, hd - 0.04, 0.42, 0.5, upholstery, 0.03); B(-hw + 0.02, hd - 0.07, hw - 0.02, hd, 0.5, 0.92, upholstery, 0.03) }
     for (const [u, v] of [[-hw + 0.05, -hd + 0.05], [hw - 0.05, -hd + 0.05], [hw - 0.05, hd - 0.05], [-hw + 0.05, hd - 0.05]] as const) C(u, v, 0.016, 0.02, 0, 0.42, woodM, 10)
   } else if (/dining/.test(t)) {
     B(-hw, -hd, hw, hd, 0.72, 0.76, f.finish ? M(f.finish, f.color) : stoneM, 0.01)

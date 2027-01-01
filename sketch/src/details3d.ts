@@ -471,7 +471,44 @@ export function buildDetails(b: Building, root: THREE.Group, levelIds: Set<strin
     if (d.style === 'frangipani') for (let i = 0; i < 30; i++) { const f = new THREE.Mesh(new THREE.SphereGeometry(0.05, 6, 4), finishMaterial('smooth', '#fdf3dc')); const a = r(i + 40) * 7, rr = R * (0.4 + r(i + 80) * 0.6); f.position.set(p[0] + Math.cos(a) * rr * 0.8, z + H * 0.78 + r(i) * H * 0.15, -p[1] + Math.sin(a) * rr * 0.8); g.add(f) }
   }
 
+  /** A modern compact SUV: sloping bonnet, raked glass, black cladding, slim lamps front and back. */
+  function compactSuv(g: THREE.Group, d: Detail, z: number) {
+    const a = (d.rotation ?? 0) * Math.PI / 180, m = frame(d.at!, z, [Math.cos(a), Math.sin(a)], -1), L = 4.37, W = 1.8, h = L / 2, R = 0.35, ax = [h - 0.84, -h + 0.93]
+    const body = carPaint(d.color ?? '#f2f2ef'), dark = finishMaterial('charcoal', '#141416'), chrome = finishMaterial('metal', '#c9ccd0'), led = finishMaterial('led', '#ffffff')
+    const slab = (sh: THREE.Shape, w: number, bevel: number, mat: THREE.Material, name: string) => { const geo = new THREE.ExtrudeGeometry(sh, { depth: w - 2 * bevel, bevelEnabled: bevel > 0, bevelThickness: bevel, bevelSize: bevel * 0.6, bevelOffset: -bevel * 0.6, bevelSegments: 4, curveSegments: 20 }); geo.translate(0, 0, -(w - 2 * bevel) / 2); g.add(placed(geo, mat, m, name)) }
+    // Side outline with real wheel arches.
+    const side = (lo: number, arch: number) => { const sh = new THREE.Shape(); sh.moveTo(-h + 0.04, lo); sh.lineTo(ax[1] - arch, lo); sh.absarc(ax[1], R, arch, Math.PI - Math.asin((lo - R) / arch), Math.asin((lo - R) / arch), true); sh.lineTo(ax[0] - arch, lo); sh.absarc(ax[0], R, arch, Math.PI - Math.asin((lo - R) / arch), Math.asin((lo - R) / arch), true); sh.lineTo(h - 0.06, lo); return sh }
+    const up = side(0.36, 0.43)
+    up.quadraticCurveTo(h + 0.02, 0.6, h - 0.04, 0.82); up.quadraticCurveTo(h - 0.12, 0.96, h - 0.35, 1.0); up.quadraticCurveTo(h - 0.8, 1.05, h - 1.2, 1.07); up.lineTo(-h + 0.3, 1.13); up.quadraticCurveTo(-h + 0.02, 1.1, -h, 0.85); up.lineTo(-h + 0.04, 0.36)
+    slab(up, W, 0.09, body, 'Car body')
+    const cab = (i: number, t: number) => { const sh = new THREE.Shape(); sh.moveTo(-h + 0.16 + i, 1.05); sh.quadraticCurveTo(-h + 0.3 + i, 1.45, -h + 0.55 + i, 1.58 - t); sh.quadraticCurveTo(-0.5, 1.68 - t, h - 2.0 - i, 1.6 - t); sh.quadraticCurveTo(h - 1.6 - i, 1.45, h - 1.12 - i, 1.05); return sh }
+    slab(cab(0, 0.03), W - 0.24, 0.07, CAR_GLASS, 'Car glass')
+    const roof = new THREE.Shape(); roof.moveTo(-h + 0.3, 1.52); roof.quadraticCurveTo(-h + 0.45, 1.6, -h + 0.6, 1.61); roof.quadraticCurveTo(-0.5, 1.71, h - 2.0, 1.62); roof.lineTo(h - 1.85, 1.55); roof.quadraticCurveTo(-0.5, 1.64, -h + 0.6, 1.54); roof.lineTo(-h + 0.3, 1.52)
+    slab(roof, W - 0.3, 0.03, body, 'Car roof')
+    for (const s of [-1, 1]) {
+      const v = s * (W / 2 - 0.13)
+      for (const [u0, u1] of [[-0.2, -0.1], [-h + 0.75, -h + 1.0]]) g.add(lbox(m, u0, u1, 1.08, 1.56, v - 0.03, v + 0.02, body, 'Pillar'))
+      g.add(lbox(m, -h + 0.7, h - 2.1, 1.66, 1.7, s * (W / 2 - 0.28) - 0.02, s * (W / 2 - 0.28) + 0.02, chrome, 'Roof rail'))
+      g.add(lbox(m, ax[1] + 0.45, ax[0] - 0.45, 0.28, 0.44, s * (W / 2 - 0.01) - 0.03, s * (W / 2 - 0.01) + 0.03, dark, 'Sill'))
+      for (const u of ax) { const arc = new THREE.TorusGeometry(0.43, 0.035, 8, 24, Math.PI); arc.translate(u, R, s * (W / 2 - 0.01)); g.add(placed(arc, dark, m, 'Arch trim')) }
+      g.add(lbox(m, h - 1.35, h - 1.15, 1.06, 1.2, s * (W / 2 + 0.08) - 0.08, s * (W / 2 + 0.08) + 0.08, body, 'Mirror'))
+      for (const u of [0.35, -0.75]) g.add(lbox(m, u - 0.1, u + 0.1, 0.9, 0.93, s * (W / 2) - 0.02, s * (W / 2) + 0.02, chrome, 'Handle'))
+      // Slim daytime lamp above, main lamp low in the bumper, wide tail lamp behind.
+      g.add(lbox(m, h - 0.12, h + 0.01, 0.83, 0.88, s * (W / 2 - 0.33) - 0.24, s * (W / 2 - 0.33) + 0.24, led, 'Headlight'))
+      g.add(lbox(m, h - 0.1, h + 0.02, 0.6, 0.71, s * (W / 2 - 0.24) - 0.12, s * (W / 2 - 0.24) + 0.12, led, 'Headlight'))
+      g.add(lbox(m, -h - 0.02, -h + 0.12, 0.86, 0.96, s * (W / 2 - 0.34) - 0.26, s * (W / 2 - 0.34) + 0.26, TAIL, 'Tail light'))
+    }
+    g.add(lbox(m, h - 0.1, h + 0.015, 0.44, 0.74, -0.5, 0.5, dark, 'Grille')); g.add(lbox(m, h - 0.1, h + 0.025, 0.8, 0.82, -0.66, 0.66, chrome, 'Trim'))
+    for (const [u0, u1] of [[h - 0.14, h + 0.02], [-h - 0.02, -h + 0.14]]) g.add(lbox(m, u0, u1, 0.26, 0.42, -W / 2 + 0.08, W / 2 - 0.08, dark, 'Bumper'))
+    for (const u of [h + 0.02, -h - 0.03]) g.add(lbox(m, u, u + 0.02, u > 0 ? 0.47 : 0.62, u > 0 ? 0.58 : 0.73, -0.26, 0.26, finishMaterial('lacquer', '#f4f4f0'), 'Plate'))
+    for (const u of ax) for (const s of [-1, 1]) {
+      const at = s * (W / 2 - 0.14), put = (geo: THREE.BufferGeometry, mat: THREE.Material, off: number, name: string) => { geo.rotateX(Math.PI / 2); geo.translate(u, R, at + s * off); g.add(placed(geo, mat, m, name)) }
+      put(new THREE.CylinderGeometry(R, R, 0.22, 36), dark, 0, 'Tyre'); put(new THREE.CylinderGeometry(0.235, 0.235, 0.02, 32), finishMaterial('metal', '#5b5e63'), 0.11, 'Rim')
+      for (let k = 0; k < 5; k++) { const sp = new THREE.BoxGeometry(0.05, 0.22, 0.02); sp.translate(0, 0.12, 0); sp.rotateZ(k * Math.PI * 0.4); sp.translate(u, R, at + s * 0.125); g.add(placed(sp, chrome, m, 'Spoke')) }
+    }
+  }
   function car(g: THREE.Group, d: Detail, z: number) {
+    if (/^(compact )?suv$/.test(d.style ?? '')) return compactSuv(g, d, z)
     const a = (d.rotation ?? 0) * Math.PI / 180, m = frame(d.at!, z, [Math.cos(a), Math.sin(a)], -1)
     const st = d.style ?? 'sedan', box = /suv|jeep|4x4|pickup/.test(st), jeep = /jeep|4x4/.test(st)
     const L = box ? (jeep ? 4.0 : 4.6) : st === 'hatch' ? 3.9 : 4.55, W = box ? 1.85 : 1.76
