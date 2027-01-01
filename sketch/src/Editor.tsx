@@ -6,7 +6,7 @@ import { ApiError, download, draft, fileName, fileToImage, shrinkImage, svgToPng
 import { captureViews, frontOf } from './renders'
 import type { View as RView } from './renders'
 import type { Building } from './model'
-import { area, fmt, netPolygon, normalize, polygonArea, round, setWallLength, wallLength } from './model'
+import { area, buildingBounds, fmt, netPolygon, normalize, polygonArea, round, setWallLength, wallLength } from './model'
 import type { Message, Project } from './store'
 import { copyProject, newId, saveProject } from './store'
 import { SaveDialog } from './Projects'
@@ -18,6 +18,7 @@ import { designIssues } from './lint'
 import RenderPanel from './RenderPanel'
 import { dxfToImage, isDxf, isModel, modelToImages } from './cadImport'
 import { colourSchedule, coloursCsv } from './colours'
+import { saveModel } from './cloud'
 import type { Listener } from './voice'
 import { canListen, listen, speak, stopSpeaking } from './voice'
 
@@ -29,7 +30,7 @@ const LAZY = {
 }
 
 export interface Start { sketch?: string; prompt?: string }
-interface Attachment { id: string; role: AiImage['role']; data: string; name: string; video?: boolean; note?: string; cad?: string }
+interface Attachment { id: string; role: AiImage['role']; data: string; name: string; video?: boolean; note?: string; cad?: string; file?: File }
 
 const SUGGESTIONS = [
   'Make the 3D realistic: add columns, bands, balconies, steps, real finishes and the garden, wall and gate',
@@ -182,7 +183,7 @@ export default function Editor({ initial, start, signedIn, onSaved, onNeed, onCh
           setNote(`Reading ${f.name}…`)
           const out = isDxf(f) ? await dxfToImage(f) : await modelToImages(f)
           const role = (b ? 'reference' : 'sketch') as AiImage['role'], kind = isDxf(f) ? 'DXF' : '3D'
-          setAtts(a => [...a, ...out.images.map((d, i) => ({ id: newId(), role, data: d, name: f.name, note: i === 0 ? out.note : undefined, cad: kind }))].slice(0, 8))
+          setAtts(a => [...a, ...out.images.map((d, i) => ({ id: newId(), role, data: d, name: f.name, note: i === 0 ? out.note : undefined, cad: kind, file: i === 0 && isModel(f) ? f : undefined }))].slice(0, 8))
           setNote('')
         } else if (f.type.startsWith('video/')) {
           const frames = await videoFrames(f)
@@ -196,6 +197,23 @@ export default function Editor({ initial, start, signedIn, onSaved, onNeed, onCh
         }
       } catch (e) { setNote((e as Error).message) }
     }
+  }
+
+  // A GLB of a car can stand in the scene itself: it replaces the first car, or is parked in front of the house.
+  const [placing, setPlacing] = useState(false)
+  const placeCar = async () => {
+    const f = atts.find(a => a.file)?.file; if (!f || !b) return
+    setPlacing(true); setNote(`Saving ${f.name}…`)
+    try {
+      const url = await saveModel(f, p.id)
+      patch(x => {
+        const i = x.details.findIndex(d => d.type === 'car')
+        if (i >= 0) return { ...x, details: x.details.map((d, j) => j === i ? { ...d, model: url } : d) }
+        const bb = buildingBounds(x)
+        return { ...x, details: [...x.details, { id: `car_${newId()}`, type: 'car' as const, level: x.levels[0].id, at: [(bb.minX + bb.maxX) / 2, bb.minY - 5] as [number, number], rotation: -90, model: url }] }
+      })
+      setAtts(a => a.filter(y => y.name !== f.name)); setNote('Your car model is in the 3D view. If it faces the wrong way, ask to turn the car 180 degrees.'); setTab('3d')
+    } catch (e) { setNote((e as Error).message) } finally { setPlacing(false) }
   }
 
   // ---- Dropping, pasting, dictating and talking ----
@@ -391,6 +409,7 @@ export default function Editor({ initial, start, signedIn, onSaved, onNeed, onCh
           {atts.length > 0 && <div className="atts">{atts.map(a => (
             <span key={a.id} className="att">{a.data.startsWith('data:application/pdf') ? <span className="pdfchip">PDF</span> : <img src={a.data} alt="" />}<em>{a.cad ?? (a.role === 'sketch' ? 'Sketch' : a.role === 'frame' ? 'Video' : 'Reference')}</em><button onClick={() => setAtts(x => x.filter(y => y.id !== a.id))}>×</button></span>
           ))}</div>}
+          {b && atts.some(a => a.file) && <button className="ghost sm usecar" disabled={busy !== null || placing} onClick={placeCar}>{placing ? 'Placing the car…' : 'Use this 3D model as the car'}</button>}
           <textarea value={text} onChange={e => setText(e.target.value)} rows={3} disabled={busy !== null}
             placeholder={b ? 'Ask for a change: "move the kitchen to the back", "make bedroom 2 bigger", or add reference photos…' : 'Describe the building, or attach your sketch…'}
             onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send() } }} />

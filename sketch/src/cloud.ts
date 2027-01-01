@@ -63,6 +63,17 @@ export async function syncProjects(userId: string | null): Promise<{ uploaded: n
   return { uploaded, downloaded }
 }
 
+/** Keeps the user's own car model (GLB) in the account storage. Returns its link. */
+export async function saveModel(file: File, projectId: string): Promise<string> {
+  const sb = supabase(); if (!sb || !uid) throw new Error('Sign in to place your own 3D model.')
+  if (!/\.glb$/i.test(file.name)) throw new Error('Use a .glb file for the car model.')
+  if (file.size > 120_000_000) throw new Error('This model is too large. Use a .glb under 120 MB.')
+  const path = `${uid}/${projectId}/models/${crypto.randomUUID()}.glb`
+  const { error } = await sb.storage.from('sketch-media').upload(path, file, { contentType: 'model/gltf-binary' })
+  if (error) throw new Error(`The model could not be saved: ${error.message}`)
+  return sb.storage.from('sketch-media').getPublicUrl(path).data.publicUrl
+}
+
 /** Keeps a finished film in the user's account storage. Returns its lasting link, or null if that isn't possible. */
 export async function saveFilm(blob: Blob, projectId: string, id: string): Promise<string | null> {
   const sb = supabase(); if (!sb || !uid) return null

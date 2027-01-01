@@ -6,6 +6,7 @@ import type { Building, Detail, Finish, Pt } from './model'
 import { buildingBounds, levelOf, pointInPolygon, polygonArea, wallDir, wallLength } from './model'
 import { finishMaterial, wallpaperMaterial } from './finishes'
 import { stairPlan, stairVoids, treadQuad } from './stairs'
+import { carModel } from './carModel'
 
 const V3 = (p: Pt, h: number) => new THREE.Vector3(p[0], h, -p[1])
 const len = (a: Pt, b: Pt) => Math.hypot(b[0] - a[0], b[1] - a[1])
@@ -355,7 +356,15 @@ export function buildDetails(b: Building, root: THREE.Group, levelIds: Set<strin
         break
       }
       case 'tree': case 'palm': case 'shrub': tree(g, d, z); break
-      case 'car': car(g, d, z); break
+      case 'car': {
+        if (!d.model) { car(g, d, z); break }
+        const put = (m: THREE.Group) => { m.position.copy(V3(d.at!, z)); m.rotation.y = (d.rotation ?? 0) * Math.PI / 180; g.add(m) }
+        const { now, later } = carModel(d.model)
+        if (now) { put(now); break }
+        // The built-in car stands in until the file has arrived (and stays if it cannot be loaded).
+        car(g, d, z); later.then(m => { if (m) { g.clear(); put(m) } })
+        break
+      }
       case 'light': {
         const H = d.height ?? (d.style === 'pole' ? 3.2 : d.style === 'bollard' ? 0.6 : 0.2), p = d.at!
         const m = frame(p, z, [1, 0], 1), dark = finishMaterial('charcoal'), glow = finishMaterial('led')

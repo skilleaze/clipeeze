@@ -62,7 +62,11 @@ export interface Detail {
   /** Gable: radius of the arched recess in its face. */
   arch?: number
   light?: boolean
+  /** Car: link to the user's own 3D model file (GLB) in the account storage, shown instead of the built-in car. */
+  model?: string
 }
+/** Only model files kept in this app's own storage are loaded. */
+export const isModelUrl = (u: unknown): u is string => typeof u === 'string' && u.length < 400 && /^https:\/\/[a-z0-9.-]+\/storage\/v1\/object\/public\/sketch-media\/[\w./-]+\.glb$/i.test(u) && !u.includes('..')
 export interface Finishes { exteriorWall?: Finish; interiorWall?: Finish; roof?: Finish; floor?: Finish; ground?: Finish; frame?: Finish }
 
 export interface Building {
@@ -177,6 +181,7 @@ export function normalize(input: unknown): Building {
     const f = finish(d?.finish); if (f) o.finish = f
     const c = d?.color ? color(d.color, '') : ''; if (c) o.color = c
     if (d?.light) o.light = true
+    if (type === 'car' && isModelUrl(d?.model)) o.model = d.model
     // Drop details that lack the geometry their kind needs.
     const needs = { point: ['column', 'tree', 'palm', 'shrub', 'car', 'light', 'cylinder'], line: ['stair', 'band', 'arch', 'gable', 'railing', 'steps', 'cladding', 'fence', 'gate', 'hedge'], area: ['slab', 'pergola', 'paving', 'lawn', 'pool'] }
     if (needs.point.includes(type) && !o.at) continue
