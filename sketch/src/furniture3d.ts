@@ -109,6 +109,18 @@ export function buildFurniture(b: Building, f: Furniture, lights: { p: THREE.Vec
     B(-hw, -hd, hw, hd, 0, H, shelf ? woodM : (f.finish ? M(f.finish, f.color) : woodM))
     if (shelf) { for (let h = 0.4; h < H - 0.1; h += 0.38) { B(-hw + 0.03, -hd - 0.005, hw - 0.03, -hd + 0.02, h - 0.02, h, woodM); for (let u = -hw + 0.1; u < hw - 0.15; u += 0.09 + (Math.sin(u * 37 + h * 11) + 1) * 0.03) B(u, -hd + 0.03, u + 0.04, -hd + 0.25, h, h + 0.22 + Math.sin(u * 13) * 0.04, M('fabric', ['#7b4a3a', '#2f3b52', '#c9b9a0', '#5a6b56'][Math.abs(Math.round(u * 50)) % 4])) } }
     else { const n = Math.max(2, Math.round(f.w / 0.55)); for (let i = 0; i < n; i++) { const u = -hw + f.w * i / n; if (i) B(u - 0.004, -hd - 0.006, u + 0.004, -hd, 0.03, H - 0.03, darkM); B(u + f.w / n - 0.06, -hd - 0.03, u + f.w / n - 0.04, -hd, H * 0.35, H * 0.65, metalM) } }
+  } else if (/fridge|refrigerator|freezer/.test(t)) {
+    // Two-door fridge freezer in brushed steel: doors with a gap, long handles, plinth. The front faces −v.
+    const H = f.h ?? 1.9, steel = M('metal', f.color ?? '#c9ccd0'), split = H * 0.36
+    B(-hw, -hd + 0.06, hw, hd, 0.06, H, M('lacquer', '#8d9196'), 0.01); B(-hw + 0.03, -hd + 0.1, hw - 0.03, hd, 0, 0.06, darkM)
+    for (const [h0, h1] of [[0.07, split - 0.005], [split + 0.005, H]]) B(-hw, -hd + 0.01, hw, -hd + 0.055, h0, h1, steel, 0.012)
+    B(-hw + 0.06, -hd - 0.03, -hw + 0.085, -hd - 0.005, split + 0.1, Math.min(H - 0.15, split + 0.85), darkM); B(-hw + 0.06, -hd - 0.03, -hw + 0.085, -hd - 0.005, split - 0.45, split - 0.08, darkM)
+  } else if (/washing|(?<!dish)washer|dryer/.test(t)) {
+    // Front-loader: white body, control panel with display, round glass door in a steel ring.
+    const H = f.h ?? 0.85, R = Math.min(hw, H / 2) * 0.58
+    B(-hw, -hd + 0.02, hw, hd, 0.02, H, ceramic, 0.012); B(-hw + 0.02, -hd + 0.01, hw - 0.02, -hd + 0.03, H - 0.14, H - 0.02, M('lacquer', '#e4e6e8')); B(-0.02, -hd + 0.004, hw * 0.6, -hd + 0.012, H - 0.11, H - 0.05, M('lacquer', '#14161a'))
+    const disc = (r: number, v: number, th: number, mat: THREE.Material) => { const m = C(0, v, r, r, H * 0.44 - th / 2, H * 0.44 + th / 2, mat, 40); m.rotation.set(Math.PI / 2, 0, 0); m.rotation.y = 0; m.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), a)) }
+    disc(R, -hd + 0.01, 0.04, M('metal', '#b9bdc2')); disc(R * 0.78, -hd - 0.005, 0.035, M('lacquer', '#1b2530'))
   } else if (/kitchen|counter|worktop|island/.test(t)) {
     const island = /island/.test(t), body = f.finish ? M(f.finish, f.color) : M('lacquer', f.color ?? '#e9e5de')
     B(-hw + 0.02, -hd + 0.06, hw - 0.02, hd, 0, 0.1, darkM)
