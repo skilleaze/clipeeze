@@ -138,7 +138,7 @@ export function buildDetails(b: Building, root: THREE.Group, levelIds: Set<strin
           const fb = new THREE.BoxGeometry(Lr, 0.24, 0.3); fb.rotateZ(-sgn * ang); fb.translate(sgn * A / 2, H / 2 + 0.02, -0.08)
           g.add(placed(fb, finishMaterial('charcoal'), m, 'Gable fascia'))
         }
-        g.add(lbox(m, -A, A, -0.16, 0.02, -0.25, 0.08, finishMaterial('smooth', C.trim), 'Gable base band'))
+        g.add(lbox(m, -A, A, -0.16, 0.02, -0.25, 0.08, finishMaterial('charcoal'), 'Gable base band'))
         break
       }
       case 'balcony': case 'slab': case 'pergola': {

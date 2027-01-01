@@ -105,13 +105,13 @@ function texture(f: Finish): THREE.CanvasTexture | null {
 
 const matCache = new Map<string, THREE.MeshStandardMaterial>()
 /** A material for a finish, optionally tinted. Textured materials carry their tile size for world UVs. */
-export function finishMaterial(f: Finish, tint?: string, opts: { side?: THREE.Side } = {}): THREE.MeshStandardMaterial {
-  const key = `${f}|${tint ?? ''}|${opts.side ?? 0}`
+export function finishMaterial(f: Finish, tint?: string, opts: { side?: THREE.Side; opacity?: number } = {}): THREE.MeshStandardMaterial {
+  const key = `${f}|${tint ?? ''}|${opts.side ?? 0}|${opts.opacity ?? ''}`
   let m = matCache.get(key)
   if (!m) {
     const s = SPECS[f]
     m = new THREE.MeshStandardMaterial({ color: tint || s.tint, roughness: s.rough, metalness: s.metal ?? 0, map: texture(f), side: opts.side ?? THREE.FrontSide })
-    if (s.opacity != null) { m.transparent = true; m.opacity = s.opacity }
+    if (s.opacity != null) { m.transparent = true; m.opacity = opts.opacity ?? s.opacity; m.userData.clear = s.opacity / m.opacity }
     if (s.emissive) { m.emissive = new THREE.Color(s.emissive); m.emissiveIntensity = 0.25; m.userData.glow = 'led' }
     if (f === 'glass') { m.emissive = new THREE.Color('#ffb36b'); m.emissiveIntensity = 0; m.userData.glow = 'glass' }
     m.name = tint ? `${f} ${tint}` : f

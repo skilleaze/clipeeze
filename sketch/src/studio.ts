@@ -115,7 +115,7 @@ export class Studio {
     this.renderer.toneMappingExposure = walk && m !== 'night' ? L.exp * 1.12 : L.exp
     const lampScale = walk ? (m === 'day' ? 0.25 : 1) : L.lamps
     for (const l of this.lamps) l.intensity = (l.userData.base ?? 5) * (l.userData.inside ? lampScale : L.lamps)
-    for (const mm of glowMaterials()) mm.emissiveIntensity = mm.userData.glow === 'glass' ? (walk ? 0 : L.glass) : walk && m === 'day' ? 0.6 : L.glow
+    for (const mm of glowMaterials()) mm.emissiveIntensity = mm.userData.glow === 'glass' ? (walk ? 0 : L.glass * (mm.userData.clear ?? 1)) : walk && m === 'day' ? 0.6 : L.glow
     this.ambient.intensity = walk ? (m === 'night' ? 0.18 : 0.35) : 0.04
     for (const x of this.composers.values()) x.bloom.strength = L.bloom
   }

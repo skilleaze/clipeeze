@@ -183,7 +183,7 @@ function buildOpening(b: Building, w: Wall, o: Opening, z0: number) {
   const d = wallDir(w), n: Pt = [-d[1], d[0]], t = w.thickness
   const M = b.materials
   const frameMat = finishMaterial(b.finishes.frame ?? (/^#[0-5]/.test(M.frame) ? 'charcoal' : 'smooth'), M.frame)
-  const glass = finishMaterial('glass')
+  const glass = finishMaterial('glass', '#6f8791', { opacity: 0.4 }) // clear enough to see the rooms behind it
   const s = o.at - o.width / 2, e = o.at + o.width / 2
   const P = (along: number, across = 0): Pt => [w.a[0] + d[0] * along + n[0] * across, w.a[1] + d[1] * along + n[1] * across]
   const fw = 0.06 // frame width
