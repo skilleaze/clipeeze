@@ -1,8 +1,8 @@
 // Builds a three.js scene graph from the building model.
 // Plan (x, y) and height h map to three.js (x, h, -y).
 import * as THREE from 'three'
-import type { Building, Opening, Pt, Wall } from './model'
-import { pointInPolygon } from './model'
+import type { Building, Opening, Pt, Room, Wall } from './model'
+import { centroid, pointInPolygon } from './model'
 import { buildingBounds, isJoined, levelOf, wallDir, wallHeight, wallLength } from './model'
 import { gaps, outsideSign } from './plan2d'
 import { finishMaterial, worldUVs } from './finishes'
@@ -38,8 +38,16 @@ function planBox(c: Pt, dir: Pt, length: number, depth: number, z0: number, z1: 
 }
 
 
-/** door: the opening id of a door leaf, which only blocks the walker while that door is closed. */
-export interface WallSolid { a: Pt; b: Pt; t: number; level: string; door?: string }
+/** door: the opening id of a door leaf, which only blocks the walker while that door is closed.
+ * slide: a sliding door, which starts closed (swing doors start open, as on the plan). */
+export interface WallSolid { a: Pt; b: Pt; t: number; level: string; door?: string; slide?: boolean; /** Height of the wall's top above its floor. */ top?: number }
+
+/** Panels of a sliding door along its opening: [from, to, track, travel]. Travel 0 = fixed glass.
+ * Wide doors part in the middle; narrower ones slide one panel over the other. */
+function slidingPanels(width: number): [number, number, number, number][] {
+  if (width > 3) { const q = width / 4, lap = 0.05; return [[0, q + lap, 1, 0], [q, 2 * q, -1, -q], [2 * q, 3 * q, -1, q], [3 * q - lap, width, 1, 0]] }
+  return [[0, width * 0.55, 1, 0], [width * 0.45, width, -1, -width * 0.45]]
+}
 
 export function buildScene(b: Building, opts: BuildOpts = {}) {
   const root = new THREE.Group(); root.name = b.name || 'Building'
@@ -53,6 +61,13 @@ export function buildScene(b: Building, opts: BuildOpts = {}) {
   // Openings for staircases: cut from the floor they arrive on and from the ceiling below.
   const holesIn = (poly: Pt[], voids: Pt[][]) => voids.filter(v => v.every(p => pointInPolygon(p, poly))).map(v => new THREE.Path(v.map(p => new THREE.Vector2(p[0], p[1]))))
   const voidsBelow = (levelId: string) => b.details.filter(d => d.type === 'stair' && d.level === levelId).map(d => stairPlan(b, d)).filter(sp => sp?.top).map(sp => sp!.footprint)
+  // A staircase built in parts (a flight to a landing, then another from it) climbs through an open well wider than its flights:
+  // there the floor above is drawn from its rooms and walls, not as one plate across the whole house.
+  const plans = b.details.filter(d => d.type === 'stair').map(d => stairPlan(b, d)).filter(sp => !!sp).map(sp => sp!)
+  const inParts = (sp: typeof plans[number]) => !sp.reaches || sp.z0 > 0.3
+  const wellAbove = (levelId: string) => plans.some(sp => sp.top === levelId && inParts(sp))
+  const openTo = (r: Room) => plans.some(sp => sp.bottom === r.level && inParts(sp) && sp.footprint.some((p, i, a) => { const q = a[(i + 2) % a.length]; return pointInPolygon([p[0] * 0.8 + q[0] * 0.2, p[1] * 0.8 + q[1] * 0.2], r.polygon) }))
+    || (plans.some(sp => sp.bottom === r.level && inParts(sp)) && b.details.some(d => d.type === 'slab' && d.level === r.level && d.polygon && (d.z ?? 0) > 1.8 && (d.z ?? 0) < levelOf(b, r.level).height && pointInPolygon(centroid(r.polygon), d.polygon)))
   for (const r of b.rooms.filter(r => levelIds.has(r.level))) {
     const lv = levelOf(b, r.level)
     const shape = new THREE.Shape(r.polygon.map(p => new THREE.Vector2(p[0], p[1])))
@@ -63,7 +78,7 @@ export function buildScene(b: Building, opts: BuildOpts = {}) {
     floor.position.y = lv.elevation + 0.005
     floor.receiveShadow = true; floor.name = `Floor ${r.name}`
     root.add(floor)
-    if (opts.ceilings) buildCeiling(b, r, root, root.userData.lights, voidsBelow(r.level))
+    if (opts.ceilings && !openTo(r)) buildCeiling(b, r, root, root.userData.lights, voidsBelow(r.level))
     if (r.skirting) buildSkirting(b, r, root)
   }
   // Slabs between levels and a plinth under the ground floor.
@@ -71,6 +86,17 @@ export function buildScene(b: Building, opts: BuildOpts = {}) {
     const bb = buildingBounds(b, lv.id)
     if (!isFinite(bb.minX)) continue
     const voids = i ? stairVoids(b, lv.id) : []
+    if (i && wellAbove(lv.id) && b.rooms.some(r => r.level === lv.id)) {
+      const mat = finishMaterial('smooth', '#f4f1ea')
+      const add = (m: THREE.Mesh) => { m.name = `Slab ${lv.name}`; m.castShadow = false; root.add(m) }
+      for (const r of b.rooms.filter(r => r.level === lv.id)) {
+        const sh = new THREE.Shape(r.polygon.map(p => new THREE.Vector2(p[0], p[1]))); sh.holes.push(...holesIn(r.polygon, voids))
+        const geo = new THREE.ExtrudeGeometry(sh, { depth: 0.25, bevelEnabled: false }); geo.rotateX(-Math.PI / 2); geo.translate(0, lv.elevation - 0.25, 0)
+        add(new THREE.Mesh(geo, mat))
+      }
+      for (const w of b.walls.filter(w => w.level === lv.id)) { const L = wallLength(w); add(planBox([(w.a[0] + w.b[0]) / 2, (w.a[1] + w.b[1]) / 2], wallDir(w), L + w.thickness, w.thickness + 0.02, lv.elevation - 0.3, lv.elevation + 0.002, mat, 'Slab')) }
+      continue
+    }
     let slab: THREE.Mesh
     if (voids.length) {
       const g = 0.05, rect: Pt[] = [[bb.minX - g, bb.minY - g], [bb.maxX + g, bb.minY - g], [bb.maxX + g, bb.maxY + g], [bb.minX - g, bb.maxY + g]]
@@ -110,7 +136,7 @@ function buildWall(b: Building, w: Wall, solids: WallSolid[]) {
   const piece = (s0: number, s1: number, h0: number, h1: number, solid: boolean) => {
     if (s1 - s0 < 0.002 || h1 - h0 < 0.002) return
     g.add(planBox(at((s0 + s1) / 2), d, s1 - s0, t, z0 + h0, z0 + h1, materials, `Wall ${w.id}`))
-    if (solid) solids.push({ a: at(s0), b: at(s1), t, level: w.level })
+    if (solid) solids.push({ a: at(s0), b: at(s1), t, level: w.level, top: H })
   }
   let s = -ext0
   for (const { o, s: gs, e: ge } of gaps(b, w)) {
@@ -118,8 +144,12 @@ function buildWall(b: Building, w: Wall, solids: WallSolid[]) {
     if (o.type === 'window') { piece(gs, ge, 0, o.sill, true); piece(gs, ge, o.sill + o.height, H, false) }
     else piece(gs, ge, o.height, H, false)
     if (o.arch) g.add(archFill(w, o, z0, materials))
-    if (o.type === 'window' || o.type === 'garage-door') solids.push({ a: at(gs), b: at(ge), t, level: w.level })
-    else if (o.type !== 'opening') solids.push({ a: at(gs), b: at(ge), t, level: w.level, door: o.id })
+    if (o.type === 'window' || o.type === 'garage-door') solids.push({ a: at(gs), b: at(ge), t, level: w.level, top: H })
+    else if (o.type === 'sliding-door') {
+      // Fixed glass always blocks; the moving panels block only while the door is closed.
+      const o0 = o.at - o.width / 2
+      for (const [p0, p1, , travel] of slidingPanels(o.width)) solids.push({ a: at(o0 + p0), b: at(o0 + p1), t: 0.06, level: w.level, top: H, ...(travel ? { door: o.id, slide: true } : {}) })
+    } else if (o.type !== 'opening') solids.push({ a: at(gs), b: at(ge), t, level: w.level, top: H, door: o.id })
     g.add(buildOpening(b, w, o, z0))
     s = Math.max(s, ge)
   }
@@ -181,9 +211,15 @@ function buildOpening(b: Building, w: Wall, o: Opening, z0: number) {
   if (o.arch) g.add(shapeMesh((() => { const r = o.width / 2 - fw, sh = new THREE.Shape(); sh.moveTo(r, 0); sh.absarc(0, 0, r, 0, Math.PI, false); sh.lineTo(r, 0); return sh })(), 0.02, glass, wf, o.at, top - o.width / 2, -0.01, `${g.name} fanlight`))
   const doorTop = o.arch ? top - o.width / 2 : top - fw
   if (o.type === 'sliding-door') {
-    const m = o.width * 0.55
-    g.add(planBox(P(s + m / 2, 0.03), d, m, 0.03, bot, doorTop, glass, g.name), planBox(P(e - m / 2, -0.03), d, m, 0.03, bot, doorTop, glass, g.name))
-    for (const [c, off] of [[s + m - 0.025, 0.03], [e - m + 0.025, -0.03]] as const) g.add(planBox(P(c, off), d, 0.05, 0.05, bot, doorTop, frameMat, g.name))
+    for (const [p0, p1, track, travel] of slidingPanels(o.width)) {
+      const off = track * 0.03, pw = p1 - p0
+      const panel = new THREE.Group(); panel.name = `${g.name} panel`
+      panel.add(planBox(P(s + (p0 + p1) / 2, off), d, pw, 0.03, bot, doorTop, glass, g.name))
+      for (const c of [p0 + 0.025, p1 - 0.025]) panel.add(planBox(P(s + c, off), d, 0.05, 0.05, bot, doorTop, frameMat, g.name))
+      // A click anywhere on the door slides the moving panels along the track and back.
+      panel.userData.door = { id: o.id, slide: new THREE.Vector3(d[0] * travel, 0, -d[1] * travel) }
+      g.add(panel)
+    }
     return g
   }
   if (o.type === 'garage-door') {

@@ -60,6 +60,8 @@ export class Viewer {
   /** Doors the user shut and curtains drawn open (kept while the model is rebuilt). */
   shutDoors = new Set<string>()
   openCurtains = new Set<string>()
+  /** Sliding doors and gates the user has opened (they start closed). */
+  openSlides = new Set<string>()
   private anims: { tick: (k: number) => void; t: number; dur: number }[] = [] // t: start time (ms)
   // Walking on floors and stairs
   private stairs: StairPlan[] = []
@@ -262,15 +264,21 @@ export class Viewer {
     const reach = this.foot + 0.45
     let best = -Infinity
     for (const sp of this.stairs) {
-      const base = levelOf(b, sp.bottom).elevation
+      const base = levelOf(b, sp.bottom).elevation + sp.z0
       for (const f of sp.flights) {
         const rx = q[0] - f.from[0], ry = q[1] - f.from[1], along = rx * f.dir[0] + ry * f.dir[1], across = -rx * f.dir[1] + ry * f.dir[0]
-        if (Math.abs(across) > f.width / 2 || along < -0.02 || along > f.treads * sp.tread + 0.02) continue
+        if (Math.abs(across) > f.width / 2 || along < -0.02 || along > f.treads * sp.tread + (sp.reaches ? 0.02 : 0.15)) continue // a flight to a landing may stop a hand's width short of it
         const k = Math.max(1, Math.min(f.treads, Math.floor(along / sp.tread) + 1))
         const h = base + (f.firstRiser + k - 1) * sp.riser
         if (h <= reach && h > best) best = h
       }
       if (sp.landing && pointInPolygon(q, sp.landing)) { const h = base + sp.landingRisers * sp.riser; if (h <= reach && h > best) best = h }
+    }
+    // Landings and platforms drawn as slabs carry the walker too.
+    for (const d of b.details) {
+      if (d.type !== 'slab' || !d.polygon) continue
+      const h = levelOf(b, d.level).elevation + (d.z ?? 0)
+      if (h <= reach && h > best && pointInPolygon(q, d.polygon)) best = h
     }
     const sorted = [...b.levels].sort((x, y) => x.elevation - y.elevation)
     for (const [i, lv] of sorted.entries()) {
@@ -296,7 +304,7 @@ export class Viewer {
     const sorted = [...b.levels].sort((x, y) => x.elevation - y.elevation)
     const cur = sorted.findIndex(l => l.id === b.levels[this.walkLevel]?.id)
     const target = sorted[cur + dir]; if (!target) return
-    const sp = dir > 0 ? this.stairs.find(x => x.bottom === sorted[cur].id && x.top === target.id) : this.stairs.find(x => x.bottom === target.id && x.top === sorted[cur].id)
+    const sp = dir > 0 ? this.stairs.find(x => x.bottom === sorted[cur].id && x.top === target.id && x.reaches) : this.stairs.find(x => x.bottom === target.id && x.top === sorted[cur].id && x.z0 < 0.3)
     let q: Pt = [this.camera.position.x, -this.camera.position.z], look: Pt | null = null
     if (sp) {
       if (dir > 0) { const f = sp.flights[sp.flights.length - 1], end: Pt = [f.from[0] + f.dir[0] * (f.treads * sp.tread + 0.6), f.from[1] + f.dir[1] * (f.treads * sp.tread + 0.6)]; q = end; look = [end[0] + f.dir[0], end[1] + f.dir[1]] }
@@ -362,15 +370,25 @@ export class Viewer {
   setEditing(on: boolean) { this.editing = on; if (!on) this.select(null) }
 
   // ---- Doors and curtains ----
-  toggleDoor(id: string) { if (this.shutDoors.has(id)) this.shutDoors.delete(id); else this.shutDoors.add(id); this.applyStates(false) }
+  toggleDoor(id: string) {
+    let slides = false
+    this.model?.traverse(o => { if (o.userData.door?.id === id && o.userData.door.slide) slides = true })
+    const set = slides ? this.openSlides : this.shutDoors
+    if (set.has(id)) set.delete(id); else set.add(id)
+    this.applyStates(false)
+  }
   toggleCurtain(id: string) { if (this.openCurtains.has(id)) this.openCurtains.delete(id); else this.openCurtains.add(id); this.applyStates(false) }
   /** Swing door leaves and slide curtains to their current state (animated, or at once after a rebuild). */
   private applyStates(now: boolean) {
     if (!this.model || !this.building) return
     const b = this.building
     this.model.traverse(o => {
-      const d = o.userData.door as { id: string; shut: THREE.Quaternion } | undefined
-      if (d) {
+      const d = o.userData.door as { id: string; shut?: THREE.Quaternion; slide?: THREE.Vector3 } | undefined
+      if (d?.slide) {
+        const want = this.openSlides.has(d.id) ? d.slide : new THREE.Vector3()
+        if (now) o.position.copy(want)
+        else { const from = o.position.clone(); this.anims.push({ t: performance.now(), dur: Math.min(3, 0.7 + d.slide.length() * 0.35), tick: k => o.position.lerpVectors(from, want, k) }) }
+      } else if (d?.shut) {
         const want = this.shutDoors.has(d.id) ? d.shut : new THREE.Quaternion()
         if (now) o.quaternion.copy(want)
         else { const from = o.quaternion.clone(); this.anims.push({ t: performance.now(), dur: 0.6, tick: k => o.quaternion.slerpQuaternions(from, want, k) }) }
@@ -395,11 +413,14 @@ export class Viewer {
   private hits(q: Pt) {
     const b = this.building; if (!b) return false
     const lvId = b.levels[this.walkLevel]?.id ?? b.levels[0].id
+    const floor = levelOf(b, lvId).elevation
     for (const s of this.solids) {
-      if (s.level !== lvId || (s.door && !this.shutDoors.has(s.door))) continue
-      const dx = s.b[0] - s.a[0], dy = s.b[1] - s.a[1], l2 = dx * dx + dy * dy
-      const t = l2 ? Math.max(0, Math.min(1, ((q[0] - s.a[0]) * dx + (q[1] - s.a[1]) * dy) / l2)) : 0
-      if (Math.hypot(q[0] - s.a[0] - t * dx, q[1] - s.a[1] - t * dy) < s.t / 2 + RADIUS) return true
+      if (s.top != null && floor + s.top < this.foot + 0.05) continue // a low wall under the landing the walker stands on
+      if (s.level !== lvId || (s.door && (s.slide ? this.openSlides.has(s.door) : !this.shutDoors.has(s.door)))) continue
+      // Distance to the wall's real rectangle, so the walker fits through narrow doors too.
+      const dx = s.b[0] - s.a[0], dy = s.b[1] - s.a[1], L = Math.hypot(dx, dy) || 1, rx = q[0] - s.a[0], ry = q[1] - s.a[1]
+      const along = (rx * dx + ry * dy) / L, across = Math.abs(ry * dx - rx * dy) / L
+      if (Math.hypot(Math.max(0, -along, along - L), Math.max(0, across - s.t / 2)) < RADIUS) return true
     }
     return false
   }

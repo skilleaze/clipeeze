@@ -3,9 +3,9 @@
 import * as THREE from 'three'
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import type { Building, Detail, Finish, Pt } from './model'
-import { buildingBounds, levelOf, polygonArea, wallDir, wallLength } from './model'
+import { buildingBounds, levelOf, pointInPolygon, polygonArea, wallDir, wallLength } from './model'
 import { finishMaterial } from './finishes'
-import { stairPlan, treadQuad } from './stairs'
+import { stairPlan, stairVoids, treadQuad } from './stairs'
 
 const V3 = (p: Pt, h: number) => new THREE.Vector3(p[0], h, -p[1])
 const len = (a: Pt, b: Pt) => Math.hypot(b[0] - a[0], b[1] - a[1])
@@ -217,7 +217,8 @@ export function buildDetails(b: Building, root: THREE.Group, levelIds: Set<strin
             if (near([m[0] + v[0] * s * 0.12, m[1] + v[1] * s * 0.12], sp.bottom) || L < 0.3) continue
             // The inside of a U is open; skip the side that touches the other flight.
             if (sp.shape === 'u' && sp.flights.some(o => o !== f && segDist(m, o.from, [o.from[0] + o.dir[0] * o.treads * sp.tread, o.from[1] + o.dir[1] * o.treads * sp.tread]) < o.width / 2 + 0.15)) { /* the well side keeps its railing */ }
-            sloped(g, e0, z + f.firstRiser * riserH, e1, z + (f.firstRiser + f.treads - 1) * riserH, 0.9, sp.railing)
+            // Along the nosings, so the handrail arrives level with the railing of the landing or floor it reaches.
+            sloped(g, e0, z + f.firstRiser * riserH, e1, z + (f.firstRiser + f.treads) * riserH, 1.0, sp.railing)
           }
         }
         if (sp.landing) {
@@ -227,17 +228,26 @@ export function buildDetails(b: Building, root: THREE.Group, levelIds: Set<strin
             const p0 = sp.landing[i], p1 = sp.landing[(i + 1) % sp.landing.length], m = mid(p0, p1)
             if (near(m, sp.bottom)) continue
             if (sp.flights.some(f => { const q0 = treadQuad(f, 1, sp.tread), q1 = treadQuad(f, Math.max(1, f.treads), sp.tread); return [...q0, ...q1].some(c => segDist(c, p0, p1) < 0.05) && segDist(m, f.from, [f.from[0] + f.dir[0] * f.treads * sp.tread, f.from[1] + f.dir[1] * f.treads * sp.tread]) < f.width })) continue
-            sloped(g, p0, lh, p1, lh, 0.95, sp.railing)
+            sloped(g, p0, lh, p1, lh, 1.0, sp.railing)
           }
         }
         // Railing around the opening on the floor above, except where the stair arrives.
-        if (sp.top && levelIds.has(sp.top)) {
+        if (sp.top && sp.reaches && levelIds.has(sp.top)) {
           const topZ = levelOf(b, sp.top).elevation, last = sp.flights[sp.flights.length - 1]
           const arrive: Pt = [last.from[0] + last.dir[0] * last.treads * sp.tread, last.from[1] + last.dir[1] * last.treads * sp.tread]
-          const fp = sp.footprint
+          const fp = sp.footprint, rooms = b.rooms.filter(r => r.level === sp.top), voids = stairVoids(b, sp.top)
+          const cx = fp.reduce((s, p) => s + p[0], 0) / fp.length, cy = fp.reduce((s, p) => s + p[1], 0) / fp.length
+          // An edge needs a railing only where there is floor to fall from, and none drawn there already.
+          const needs = (p0: Pt, p1: Pt) => {
+            const m = mid(p0, p1), l = len(p0, p1) || 1, n: Pt = [-(p1[1] - p0[1]) / l, (p1[0] - p0[0]) / l], out = (m[0] - cx) * n[0] + (m[1] - cy) * n[1] >= 0 ? 1 : -1
+            const q: Pt = [m[0] + n[0] * out * 0.25, m[1] + n[1] * out * 0.25]
+            if (rooms.length && !rooms.some(r => pointInPolygon(q, r.polygon))) return false
+            if (voids.some(v => pointInPolygon(q, v))) return false
+            return !b.details.some(x => x.type === 'railing' && x.a && x.b && Math.abs(levelOf(b, x.level).elevation + (x.z ?? 0) - topZ) < 0.3 && segDist(m, x.a, x.b) < 0.25)
+          }
           for (let i = 0; i < fp.length; i++) {
             const p0 = fp[i], p1 = fp[(i + 1) % fp.length]
-            if (segDist(arrive, p0, p1) < 0.12 || near(mid(p0, p1), sp.top) || len(p0, p1) < 0.2) continue
+            if (segDist(arrive, p0, p1) < 0.12 || near(mid(p0, p1), sp.top) || len(p0, p1) < 0.2 || !needs(p0, p1)) continue
             sloped(g, p0, topZ, p1, topZ, 1.0, sp.railing)
           }
         }
@@ -300,13 +310,30 @@ export function buildDetails(b: Building, root: THREE.Group, levelIds: Set<strin
         break
       }
       case 'gate': {
-        const dir = dirOf(d.a!, d.b!), L = len(d.a!, d.b!), H = d.height ?? 1.8, m = frame(mid(d.a!, d.b!), z, dir, 1)
-        const fr = finishMaterial('charcoal'), style = d.style ?? 'slats'
-        for (const [v0, v1] of [[0.06, 0.16], [H - 0.08, H]]) g.add(lbox(m, -L / 2, L / 2, v0, v1, -0.04, 0.04, fr, 'Gate frame'))
-        for (const u of [-L / 2, 0, L / 2]) g.add(lbox(m, u - 0.04, u + 0.04, 0.06, H, -0.04, 0.04, fr, 'Gate post'))
-        if (style === 'bars') for (let u = -L / 2; u < L / 2; u += 0.12) g.add(lbox(m, u - 0.012, u + 0.012, 0.16, H - 0.08, -0.012, 0.012, fr, 'Gate bar'))
-        else if (style === 'solid') g.add(lbox(m, -L / 2, L / 2, 0.16, H - 0.08, -0.02, 0.02, F(d, 'metal', '#3a3c40'), 'Gate panel'))
-        else for (let v = 0.22; v < H - 0.12; v += 0.13) g.add(lbox(m, -L / 2 + 0.04, L / 2 - 0.04, v, v + 0.09, -0.03, 0.03, F(d, 'wood'), 'Gate slat'))
+        const dir = dirOf(d.a!, d.b!), L = len(d.a!, d.b!), H = d.height ?? 1.8, style = d.style ?? 'slats'
+        const fr = finishMaterial('charcoal')
+        // A sliding gate hangs just inside the compound wall, clear of its piers, and a click runs it along its track.
+        const slides = /slid/.test(style), inward = towardCentre(d.a!, d.b!), off = slides ? 0.3 : 0, n: Pt = [-dir[1] * inward, dir[0] * inward]
+        const c = mid(d.a!, d.b!), m = frame([c[0] + n[0] * off, c[1] + n[1] * off], z, dir, -1) // −1 keeps u running a to b
+        const leaf = new THREE.Group(); leaf.name = 'Gate leaf'; g.add(leaf)
+        for (const [v0, v1] of [[0.06, 0.16], [H - 0.08, H]]) leaf.add(lbox(m, -L / 2, L / 2, v0, v1, -0.04, 0.04, fr, 'Gate frame'))
+        for (const u of [-L / 2, 0, L / 2]) leaf.add(lbox(m, u - 0.04, u + 0.04, 0.06, H, -0.04, 0.04, fr, 'Gate post'))
+        if (/bars/.test(style)) for (let u = -L / 2; u < L / 2; u += 0.12) leaf.add(lbox(m, u - 0.012, u + 0.012, 0.16, H - 0.08, -0.012, 0.012, fr, 'Gate bar'))
+        else if (/solid/.test(style)) leaf.add(lbox(m, -L / 2, L / 2, 0.16, H - 0.08, -0.02, 0.02, F(d, 'metal', '#3a3c40'), 'Gate panel'))
+        else for (let v = 0.22; v < H - 0.12; v += 0.13) leaf.add(lbox(m, -L / 2 + 0.04, L / 2 - 0.04, v, v + 0.09, -0.03, 0.03, F(d, 'wood'), 'Gate slat'))
+        if (slides) {
+          // Park on the side with more compound wall to hide behind (or the side asked for, seen walking a to b).
+          const room = (s: 1 | -1) => Math.max(0, ...b.details.filter(x => x.type === 'fence' && x.a && x.b).flatMap(x => [x.a!, x.b!]).filter(p => Math.abs((p[0] - c[0]) * n[0] + (p[1] - c[1]) * n[1]) < 0.5).map(p => s * ((p[0] - c[0]) * dir[0] + (p[1] - c[1]) * dir[1])))
+          const to = d.side === 'left' ? -1 : d.side === 'right' ? 1 : room(1) >= room(-1) ? 1 : -1
+          const u0 = to > 0 ? -L / 2 : -L * 1.5, u1 = to > 0 ? L * 1.5 : L / 2
+          g.add(lbox(m, u0, u1, 0.0, 0.05, -0.03, 0.03, finishMaterial('metal'), 'Gate track'))
+          const mu = to * (L / 2 + 0.25)
+          g.add(lbox(m, mu - 0.14, mu + 0.14, 0.05, 0.42, -inward * 0.08, -inward * 0.34, finishMaterial('smooth', '#d9dbde'), 'Gate motor'))
+          // An unseen sheet over the leaf, so a click between the bars still opens the gate.
+          const hit = lbox(m, -L / 2, L / 2, 0.06, H, -0.01, 0.01, new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }), 'Gate click area')
+          hit.castShadow = hit.receiveShadow = false; leaf.add(hit)
+          leaf.userData.door = { id: d.id, slide: new THREE.Vector3(dir[0] * L * to, 0, -dir[1] * L * to) }
+        }
         break
       }
       case 'paving': case 'lawn': case 'pool': {
@@ -351,6 +378,12 @@ export function buildDetails(b: Building, root: THREE.Group, levelIds: Set<strin
   }
 
   function railing(g: THREE.Group, a: Pt, c: Pt, z: number, H: number, style: string, d: Detail) {
+    if (style === 'glass' && d.finish === 'metal' && !d.color) {
+      // Steel and glass: drawn exactly like the stairs' own railing, with slim end posts so handrails meet at corners.
+      sloped(g, a, z, c, z, H, 'glass')
+      for (const p of [a, c]) beam(g, p, z, [p[0] + 0.0001, p[1]], z + H + 0.03, 0.05, 0.05, finishMaterial('metal'))
+      return
+    }
     const L = len(a, c), m = frame(mid(a, c), z, dirOf(a, c), 1)
     // The railing takes the colour and finish the design asks for (dark brown teak, white balusters, black metal).
     const rf = d.finish && ['wood', 'walnut', 'metal', 'charcoal', 'gold', 'smooth', 'plaster'].includes(d.finish) ? d.finish : undefined

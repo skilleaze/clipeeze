@@ -13,6 +13,10 @@ export interface StairPlan {
   footprint: Pt[]
   railing: 'glass' | 'metal' | 'wood' | 'balusters' | 'solid'
   floating: boolean
+  /** Height of the stair's foot above its level's floor (a flight that starts on a landing). */
+  z0: number
+  /** False for a flight that stops at a landing below the floor above. */
+  reaches: boolean
 }
 
 const add = (p: Pt, d: Pt, s: number): Pt => [p[0] + d[0] * s, p[1] + d[1] * s]
@@ -62,7 +66,8 @@ export function stairPlan(b: Building, d: Detail): StairPlan | null {
       if (Math.abs(L1 - L2) < 0.01) footprint = [add(a, v, -hw), add(add(a, v, -hw), u, L1 + width), add(add(a, v, hw * 3 + gap), u, L1 + width), add(a, v, hw * 3 + gap)]
     }
   }
-  return { d, bottom: lv.id, top: above?.id ?? null, rise, risers, riser, tread, width, shape, turn, flights, landing, landingRisers, footprint, railing, floating }
+  const z0 = d.z ?? 0, reaches = !!above && Math.abs(lv.elevation + z0 + rise - above.elevation) < 0.12
+  return { z0, reaches, d, bottom: lv.id, top: above?.id ?? null, rise, risers, riser, tread, width, shape, turn, flights, landing, landingRisers, footprint, railing, floating }
 }
 
 /** Corners of tread k (1-based) of a flight, in plan. */
