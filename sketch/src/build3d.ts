@@ -263,7 +263,9 @@ function buildRoof(b: Building) {
   const outline: Pt[] = b.roof.outline ?? [[bb.minX, bb.minY], [bb.maxX, bb.minY], [bb.maxX, bb.maxY], [bb.minX, bb.maxY]]
   const g = new THREE.Group(); g.name = 'Roof'
   const isRect = outline.length === 4 && outline.every((p, i) => { const q = outline[(i + 1) % 4]; return Math.abs(p[0] - q[0]) < 0.01 || Math.abs(p[1] - q[1]) < 0.01 })
-  if (b.roof.type === 'flat' || !isRect) {
+  // A pitched roof over a house with a small step or notch keeps its slopes and is cut along the outline.
+  const clip = !isRect && (b.roof.type === 'hip' || b.roof.type === 'gable') && notched(outline) ? growPolygon(outline, ov) : null
+  if (b.roof.type === 'flat' || (!isRect && !clip)) {
     // Flat slab following the outline, pushed out by the overhang, with a low parapet.
     const grown = growPolygon(outline, ov)
     const shape = new THREE.Shape(grown.map(p => new THREE.Vector2(p[0], p[1])))
@@ -317,14 +319,73 @@ function buildRoof(b: Building) {
       tris.push(V(x0, y0, z), V(x1, y0, z), V(xm, l, z1), V(x1, y1, z), V(x0, y1, z), V(xm, r, z1))
     }
   }
-  const geo = new THREE.BufferGeometry().setFromPoints(tris)
+  const geo = new THREE.BufferGeometry().setFromPoints(clip ? clipTriangles(tris, clip) : tris)
   geo.computeVertexNormals()
   const mesh = new THREE.Mesh(geo, roofMat); mesh.castShadow = true; mesh.name = 'Roof'
   g.add(mesh)
+  if (clip) {
+    const trim = finishMaterial('smooth', '#f1efea')
+    const under = new THREE.ExtrudeGeometry(new THREE.Shape(clip.map(p => new THREE.Vector2(p[0], p[1]))), { depth: 0.05, bevelEnabled: false })
+    under.rotateX(-Math.PI / 2)
+    const s = new THREE.Mesh(under, trim); s.position.y = z - 0.05; s.name = 'Roof soffit'; g.add(s)
+    // Close the cut edges between the soffit and the slope.
+    const k = Math.tan(b.roof.pitch * Math.PI / 180), hip = b.roof.type === 'hip'
+    const height = (p: Pt) => k * Math.max(0, Math.min(...(hip || !alongX ? [p[0] - x0, x1 - p[0]] : []), ...(hip || alongX ? [p[1] - y0, y1 - p[1]] : [])))
+    const face: THREE.Vector3[] = []
+    for (let i = 0; i < clip.length; i++) {
+      const a = clip[i], c = clip[(i + 1) % clip.length], n = Math.max(1, Math.ceil(Math.hypot(c[0] - a[0], c[1] - a[1]) / 0.1))
+      // The outer sides are already closed by the slopes or the gable ends.
+      if ([x0, x1].some(x => Math.abs(a[0] - x) < 0.01 && Math.abs(c[0] - x) < 0.01) || [y0, y1].some(y => Math.abs(a[1] - y) < 0.01 && Math.abs(c[1] - y) < 0.01)) continue
+      for (let j = 0; j < n; j++) {
+        const at = (t: number): Pt => [a[0] + (c[0] - a[0]) * t, a[1] + (c[1] - a[1]) * t], p = at(j / n), q = at((j + 1) / n), hp = height(p), hq = height(q)
+        if (hp < 0.005 && hq < 0.005) continue
+        face.push(V(p[0], p[1], z), V(q[0], q[1], z), V(q[0], q[1], z + hq), V(p[0], p[1], z), V(q[0], q[1], z + hq), V(p[0], p[1], z + hp))
+      }
+    }
+    if (face.length) {
+      const fg = new THREE.BufferGeometry().setFromPoints(face); fg.computeVertexNormals()
+      const m = new THREE.Mesh(fg, finishMaterial('smooth', '#f1efea', { side: THREE.DoubleSide })); m.castShadow = true; m.name = 'Roof edge'; g.add(m)
+    }
+    return g
+  }
   // Soffit closing the underside of the overhang.
   const soffit = planBox([(x0 + x1) / 2, (y0 + y1) / 2], [1, 0], x1 - x0, y1 - y0, z - 0.05, z, finishMaterial('smooth', '#f1efea'), 'Roof soffit')
   g.add(soffit)
   return g
+}
+
+/** True when an outline is its bounding rectangle with only a small part (under a quarter) missing. */
+function notched(p: Pt[]): boolean {
+  let area = 0
+  for (let i = 0; i < p.length; i++) { const a = p[i], c = p[(i + 1) % p.length]; area += a[0] * c[1] - c[0] * a[1] }
+  const xs = p.map(q => q[0]), ys = p.map(q => q[1])
+  const box = (Math.max(...xs) - Math.min(...xs)) * (Math.max(...ys) - Math.min(...ys))
+  return p.length > 4 && box > 0 && Math.abs(area) / 2 / box > 0.75
+}
+
+/** Keeps only the parts of the triangles that lie inside a plan polygon (heights follow the slopes). */
+function clipTriangles(tris: THREE.Vector3[], poly: Pt[]): THREE.Vector3[] {
+  const pts = poly.map(p => new THREE.Vector2(p[0], p[1]))
+  const cells = THREE.ShapeUtils.triangulateShape(pts, []).map(t => {
+    const c = t.map(i => pts[i])
+    return (c[1].x - c[0].x) * (c[2].y - c[0].y) - (c[1].y - c[0].y) * (c[2].x - c[0].x) < 0 ? c.reverse() : c
+  })
+  const out: THREE.Vector3[] = []
+  for (let i = 0; i < tris.length; i += 3) for (const c of cells) {
+    let part = [tris[i], tris[i + 1], tris[i + 2]]
+    for (let e = 0; e < 3 && part.length; e++) {
+      const a = c[e], d = c[(e + 1) % 3], side = (v: THREE.Vector3) => (d.x - a.x) * (-v.z - a.y) - (d.y - a.y) * (v.x - a.x)
+      const next: THREE.Vector3[] = []
+      part.forEach((v, j) => {
+        const w = part[(j + 1) % part.length], sv = side(v), sw = side(w)
+        if (sv >= 0) next.push(v)
+        if ((sv > 0 && sw < 0) || (sv < 0 && sw > 0)) next.push(v.clone().lerp(w, sv / (sv - sw)))
+      })
+      part = next
+    }
+    for (let j = 1; j + 1 < part.length; j++) out.push(part[0], part[j], part[j + 1])
+  }
+  return out
 }
 
 /** Pushes every edge of a polygon outward by d (works for convex and right-angled outlines). */
