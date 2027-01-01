@@ -120,6 +120,63 @@ export function finishMaterial(f: Finish, tint?: string, opts: { side?: THREE.Si
   }
   return m
 }
+/** Patterned wallpaper: a linen-like ground in the wall's colour with a repeat printed in gold or a tone of the ground. */
+const WALLPAPERS: Record<string, { size: number; gold?: boolean; draw: (g: CanvasRenderingContext2D, n: number) => void }> = {
+  damask: { size: 0.9, gold: true, draw: (g, n) => half(g, n, (x, y) => {
+    const s = n * 0.215
+    for (const [dx, dy] of [[0, -1.5], [0, 1.5]]) { g.beginPath(); g.arc(x + dx * s, y + dy * s, s * 0.09, 0, Math.PI * 2); g.fill() }
+    for (let i = -2; i <= 2; i++) leaf(g, x, y + s * 0.1, s * (0.62 - Math.abs(i) * 0.08), -Math.PI / 2 + i * 0.5)
+    for (const k of [1, -1]) {
+      g.beginPath(); g.moveTo(x, y - s * 1.15); g.bezierCurveTo(x + k * s * 1.1, y - s * 0.5, x + k * s * 1.05, y + s * 0.5, x, y + s * 1.15); g.stroke()
+      leaf(g, x, y + s * 0.15, s * 0.6, Math.PI / 2 + k * 0.35)
+      g.beginPath(); g.moveTo(x, y - s * 1.5); g.bezierCurveTo(x + k * s * 1.7, y - s * 0.7, x + k * s * 1.6, y + s * 0.7, x, y + s * 1.5); g.globalAlpha *= 0.5; g.stroke(); g.globalAlpha *= 2
+      g.beginPath(); g.moveTo(x, y + s * 1.15); g.bezierCurveTo(x + k * s * 0.5, y + s * 0.95, x + k * s * 0.95, y + s * 1.1, x + k * s * 0.8, y + s * 0.7); g.stroke()
+      g.beginPath(); g.moveTo(x, y - s * 1.15); g.bezierCurveTo(x + k * s * 0.5, y - s * 1.25, x + k * s * 0.9, y - s * 1.1, x + k * s * 0.7, y - s * 0.8); g.stroke()
+    }
+  }) },
+  floral: { size: 1.1, draw: (g, n) => half(g, n, (x, y, k) => {
+    flower(g, x, y, n * 0.15); flower(g, x + n * 0.21 * k, y + n * 0.17, n * 0.08); flower(g, x - n * 0.2 * k, y + n * 0.02, n * 0.05)
+    for (const [dx, dy, a] of [[-0.15, 0.1, 2.5], [0.13, -0.14, -0.8], [-0.1, -0.15, -2.3]]) leaf(g, x + dx * n * k, y + dy * n, n * 0.1, k > 0 ? a : Math.PI - a)
+    g.beginPath(); g.moveTo(x, y + n * 0.1); g.quadraticCurveTo(x - k * n * 0.06, y + n * 0.2, x + k * n * 0.05, y + n * 0.27); g.stroke()
+  }) },
+  botanical: { size: 0.95, draw: (g, n) => half(g, n, (x, y, k) => {
+    g.beginPath(); g.moveTo(x - k * n * 0.05, y + n * 0.24); g.quadraticCurveTo(x + k * n * 0.05, y, x, y - n * 0.24); g.stroke()
+    for (let i = 0; i < 6; i++) { const t = y + n * (0.19 - i * 0.075), L = n * (0.15 - i * 0.013); leaf(g, x, t, L, -0.55); leaf(g, x, t, L, Math.PI + 0.55) }
+  }) },
+  arabesque: { size: 0.6, gold: true, draw: (g, n) => {
+    for (const [x, y] of [[0, 0], [n, 0], [0, n], [n, n], [n / 2, n / 2]]) for (const q of [0, Math.PI / 4]) for (const r of [0.33, 0.2]) {
+      g.beginPath(); for (let i = 0; i < 4; i++) { const a = q + i * Math.PI / 2; g[i ? 'lineTo' : 'moveTo'](x + Math.cos(a) * n * r, y + Math.sin(a) * n * r) } g.closePath(); g.stroke()
+    }
+    g.beginPath(); g.moveTo(n / 2, 0); g.lineTo(n / 2, n * 0.17); g.moveTo(n / 2, n); g.lineTo(n / 2, n * 0.83); g.moveTo(0, n / 2); g.lineTo(n * 0.17, n / 2); g.moveTo(n, n / 2); g.lineTo(n * 0.83, n / 2); g.stroke()
+  } },
+  geometric: { size: 0.7, gold: true, draw: (g, n) => {
+    for (let r = 0; r <= 4; r++) for (let c = -1; c <= 2; c++) for (let k = 1; k <= 4; k++) { g.beginPath(); g.arc(c * n / 2 + (r % 2 ? n / 4 : 0), n - r * n / 4, n * 0.06 * k, Math.PI, 0); g.stroke() }
+  } },
+  stripes: { size: 0.48, draw: (g, n) => { for (let i = 0; i < 4; i++) { g.globalAlpha *= 0.55; g.fillRect(i * n / 4, 0, n / 8, n); g.globalAlpha /= 0.55; g.fillRect(i * n / 4 + n * 0.175, 0, n / 128, n) } } },
+}
+/** A half-drop repeat: the motif at the centre and at the four corners, so the tile joins on every side. */
+const half = (_g: CanvasRenderingContext2D, n: number, motif: (x: number, y: number, k: 1 | -1) => void) => { motif(n / 2, n / 2, 1); for (const [x, y] of [[0, 0], [n, 0], [0, n], [n, n]]) motif(x, y, -1); for (const [x, y] of [[-n / 2, n / 2], [n * 1.5, n / 2], [n / 2, -n / 2], [n / 2, n * 1.5]]) motif(x, y, 1) }
+const leaf = (g: CanvasRenderingContext2D, x: number, y: number, L: number, a: number) => { g.save(); g.translate(x, y); g.rotate(a); g.beginPath(); g.moveTo(0, 0); g.quadraticCurveTo(L * 0.5, -L * 0.3, L, 0); g.quadraticCurveTo(L * 0.5, L * 0.3, 0, 0); g.fill(); g.restore() }
+const flower = (g: CanvasRenderingContext2D, x: number, y: number, R: number) => { const a0 = g.globalAlpha; for (let i = 0; i < 6; i++) { const a = i * Math.PI / 3; g.globalAlpha = a0 * 0.7; g.beginPath(); g.ellipse(x + Math.cos(a) * R * 0.55, y + Math.sin(a) * R * 0.55, R * 0.5, R * 0.32, a, 0, Math.PI * 2); g.fill() } g.globalAlpha = a0; g.beginPath(); g.arc(x, y, R * 0.2, 0, Math.PI * 2); g.fill() }
+
+export function wallpaperMaterial(style: string, tint = '#e9dfcb'): THREE.MeshStandardMaterial {
+  const name = Object.keys(WALLPAPERS).find(k => style.includes(k.slice(0, 6))) ?? 'damask', key = `wallpaper|${name}|${tint}`
+  let m = matCache.get(key)
+  if (!m) {
+    const W = WALLPAPERS[name], n = 512, c = document.createElement('canvas'); c.width = c.height = n
+    const g = c.getContext('2d')!, base = new THREE.Color(tint), hsl = { h: 0, s: 0, l: 0 }; base.getHSL(hsl, THREE.SRGBColorSpace)
+    g.fillStyle = tint; g.fillRect(0, 0, n, n)
+    g.globalAlpha = 0.05; for (let i = 0; i < n; i += 4) { g.fillStyle = i % 8 ? '#000' : '#fff'; g.fillRect(i, 0, 1, n); g.fillRect(0, i, n, 1) }
+    const dark = hsl.l < 0.5
+    const ink = W.gold ? (dark ? '#c9a45c' : '#a8834a') : `hsl(${hsl.h * 360},${Math.min(60, hsl.s * 100 + 8)}%,${dark ? hsl.l * 100 + 24 : hsl.l * 100 - 22}%)`
+    g.globalAlpha = W.gold ? 0.75 : 0.6; g.fillStyle = g.strokeStyle = ink; g.lineWidth = n * 0.006; g.lineCap = 'round'
+    W.draw(g, n)
+    const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8
+    m = new THREE.MeshStandardMaterial({ color: '#ffffff', map: t, roughness: 0.85 }); m.name = key; m.userData.tile = W.size
+    matCache.set(key, m)
+  }
+  return m
+}
 export const finishTint = (f: Finish) => SPECS[f].tint
 
 /** Every material that glows at night, so the lighting modes can turn them up. */

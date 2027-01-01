@@ -4,7 +4,7 @@ import * as THREE from 'three'
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import type { Building, Detail, Finish, Pt } from './model'
 import { buildingBounds, levelOf, pointInPolygon, polygonArea, wallDir, wallLength } from './model'
-import { finishMaterial } from './finishes'
+import { finishMaterial, wallpaperMaterial } from './finishes'
 import { stairPlan, stairVoids, treadQuad } from './stairs'
 
 const V3 = (p: Pt, h: number) => new THREE.Vector3(p[0], h, -p[1])
@@ -269,7 +269,8 @@ export function buildDetails(b: Building, root: THREE.Group, levelIds: Set<strin
         const off = nearest && segDist(mid(d.a!, d.b!), nearest.a, nearest.b) < 0.3 ? nearest.thickness / 2 : 0
         const m = frame(mid(d.a!, d.b!), z, dir, out)
         const Hc = d.height ?? levelOf(b, d.level).height - (d.z ?? 0), T = d.thickness ?? 0.04, mat = F(d, 'stone'), st = d.style ?? ''
-        if (/flut|rib|slat/.test(st)) {
+        if (/wallpaper/.test(st)) g.add(lbox(m, -L / 2, L / 2, 0, Hc, off, off + 0.006, wallpaperMaterial(st, d.color), 'Wallpaper'))
+        else if (/flut|rib|slat/.test(st)) {
           // Fluted or ribbed panelling: a backing board with rounded-looking vertical ribs.
           g.add(lbox(m, -L / 2, L / 2, 0, Hc, off, off + 0.015, mat, 'Cladding'))
           const pitch = /slat/.test(st) ? 0.09 : 0.045, w = pitch * 0.62, n = Math.max(1, Math.floor(L / pitch))
