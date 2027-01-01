@@ -17,6 +17,7 @@ import { sheetSvg } from './sheet'
 import { designIssues } from './lint'
 import RenderPanel from './RenderPanel'
 import { dxfToImage, isDxf, isModel, modelToImages } from './cadImport'
+import { colourSchedule, coloursCsv } from './colours'
 import type { Listener } from './voice'
 import { canListen, listen, speak, stopSpeaking } from './voice'
 
@@ -287,6 +288,7 @@ export default function Editor({ initial, start, signedIn, onSaved, onNeed, onCh
   const cutIdx = cut === 'all' || !b ? -1 : [...b.levels].sort((x, y) => x.elevation - y.elevation).findIndex(l => l.id === cut)
   const sortedLevels = useMemo(() => b ? [...b.levels].sort((x, y) => x.elevation - y.elevation) : [], [b])
 
+  const [colours, setColours] = useState(false)
   // ---- downloads ----
   const base = fileName(p.name)
   // The download tools load on demand. Load them as soon as the editor is idle, so a new version of the site
@@ -300,6 +302,8 @@ export default function Editor({ initial, start, signedIn, onSaved, onNeed, onCh
     if (!b) return
     try {
       if (kind === 'pdf') { setNote('Preparing PDF…'); const { planPdf } = await LAZY.pdf(); download(await planPdf(b), `${base} plans.pdf`); setNote('') }
+      if (kind === 'colours') { setNote('Preparing colour schedule…'); const { coloursPdf } = await LAZY.pdf(); download(await coloursPdf(b), `${base} colours.pdf`); setNote('') }
+      if (kind === 'colourscsv') download(new Blob([coloursCsv(b)], { type: 'text/csv' }), `${base} colours.csv`)
       if (kind === 'planpng') { setNote('Preparing high-resolution images…'); const { planImages } = await LAZY.planImage(); const r = await planImages(b, base); download(r.blob, r.name); setNote('') }
       if (kind === 'dxf') { const { planDxf } = await LAZY.dxf(); download(new Blob([planDxf(b)], { type: 'application/dxf' }), `${base}.dxf`) }
       if (kind === 'svg') download(new Blob([sheetSvg(b, level).svg], { type: 'image/svg+xml' }), `${base} ${sortedLevels[levelIdx]?.name ?? ''}.svg`)
@@ -431,6 +435,7 @@ export default function Editor({ initial, start, signedIn, onSaved, onNeed, onCh
           </div>
           <div className="grow" />
           {b && <>
+            <button className="ghost sm" onClick={() => setColours(true)} title="Every colour used, with its code and where it is used">Colours</button>
             <button className="ghost sm" onClick={undo} disabled={!p.versions.length} title="Undo">↶</button>
             <button className="ghost sm" onClick={redoIt} disabled={!redo.length} title="Redo">↷</button>
             <div className="dl">
@@ -438,7 +443,9 @@ export default function Editor({ initial, start, signedIn, onSaved, onNeed, onCh
               {menu && <div className="menu-back" onClick={() => setMenu(false)} />}
               {menu && <div className="menu">
                 <p className="menu-title">Download</p>
-                <button onClick={() => exportAs('pdf')}><b>PDF drawings</b><span>All floors, A3, to print or send</span></button>
+                <button onClick={() => exportAs('pdf')}><b>PDF drawings</b><span>All floors and the colour schedule, A3</span></button>
+                <button onClick={() => exportAs('colours')}><b>Colour schedule (PDF)</b><span>Every colour, its code and where it is used</span></button>
+                <button onClick={() => exportAs('colourscsv')}><b>Colour schedule (Excel/CSV)</b><span>The same list as a table</span></button>
                 <button onClick={() => exportAs('planpng')}><b>2D plan images (PNG)</b><span>All floors, high resolution, same as the PDF</span></button>
                 <button onClick={() => exportAs('dxf')}><b>DXF for AutoCAD</b><span>Plans with layers, in metres</span></button>
                 <button onClick={() => exportAs('dae')}><b>SketchUp (.dae)</b><span>In SketchUp: File → Import</span></button>
@@ -452,6 +459,7 @@ export default function Editor({ initial, start, signedIn, onSaved, onNeed, onCh
           </>}
         </div>
 
+        {b && colours && <Colours b={b} onClose={() => setColours(false)} onExport={k => exportAs(k)} />}
         <div className="view">
           {!b ? (
             <div className="placeholder">
@@ -528,4 +536,23 @@ function planThumb(b: Building): Promise<string> {
       img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg.replace(/width="420mm" height="297mm"/, 'width="1260" height="891"'))
     } catch { resolve('') }
   })
+}
+
+/** Every colour in the design: swatch, code (click to copy), material, and where it is used. */
+export function Colours({ b, onClose, onExport }: { b: Building; onClose: () => void; onExport: (kind: string) => void }) {
+  const [only, setOnly] = useState<'all' | 'out' | 'in'>('all'), [copied, setCopied] = useState('')
+  const list = colourSchedule(b).map(c => ({ ...c, places: c.places.filter(p => only === 'all' || (p.area === 'Outside') === (only === 'out')) })).filter(c => c.places.length)
+  useEffect(() => { const k = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }; window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k) }, [onClose])
+  const copy = (hex: string) => navigator.clipboard?.writeText(hex).then(() => { setCopied(hex); setTimeout(() => setCopied(''), 1400) }).catch(() => {})
+  return createPortal(<div className="modal" onClick={onClose}><div className="sheet colours" role="dialog" aria-label="Colour schedule" onClick={e => e.stopPropagation()}>
+    <div className="chead"><h3>Colours used ({list.length})</h3><button className="ghost sm" onClick={onClose} aria-label="Close">✕</button></div>
+    <div className="cbar"><div className="seg">{([['all', 'All'], ['out', 'Outside'], ['in', 'Inside']] as const).map(([k, l]) => <button key={k} className={only === k ? 'on' : ''} onClick={() => setOnly(k)}>{l}</button>)}</div>
+      <button className="primary sm" onClick={() => onExport('colours')}>PDF</button><button className="ghost sm" onClick={() => onExport('colourscsv')}>Excel/CSV</button></div>
+    <div className="clist">{list.map(c => <div key={c.hex} className="crow">
+      <span className="sw" style={{ background: c.hex }} />
+      <div><button className="code" onClick={() => copy(c.hex)} title="Copy the code">{c.hex}</button> <small>{copied === c.hex ? 'Copied' : `RGB ${c.rgb}${c.finishes.length ? ` · ${c.finishes.join(', ')}` : ''}`}</small>
+        {c.places.map(p => <p key={p.area}><b>{p.area}:</b> {p.items.join(', ')}</p>)}</div>
+    </div>)}</div>
+    <p className="fine">Codes are screen colours. Match paint and materials to a physical sample before ordering.</p>
+  </div></div>, document.body)
 }
