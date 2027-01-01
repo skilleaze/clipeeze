@@ -81,6 +81,12 @@ export function buildScene(b: Building, opts: BuildOpts = {}) {
     if (opts.ceilings && !openTo(r)) buildCeiling(b, r, root, root.userData.lights, voidsBelow(r.level))
     if (r.skirting) buildSkirting(b, r, root)
   }
+  // Inside views hide the roof, and an open stairwell belongs to no room: close it above with a plain ceiling, or the sky shows.
+  const topLevel = levels[levels.length - 1]
+  if (opts.ceilings && topLevel && levels.length > 1 && wellAbove(topLevel.id)) {
+    const bb = buildingBounds(b, topLevel.id), h = topLevel.elevation + topLevel.height
+    if (isFinite(bb.minX)) { const c = planBox([(bb.minX + bb.maxX) / 2, (bb.minY + bb.maxY) / 2], [1, 0], bb.maxX - bb.minX, bb.maxY - bb.minY, h, h + 0.05, finishMaterial('smooth', '#fbfaf7'), 'Ceiling stairwell'); c.castShadow = false; root.add(c) }
+  }
   // Slabs between levels and a plinth under the ground floor.
   for (const [i, lv] of levels.entries()) {
     const bb = buildingBounds(b, lv.id)
