@@ -57,7 +57,7 @@ export function openingShape(w: number, h: number, arched: boolean, i = 0) {
 export const SITE: string[] = ['paving', 'lawn', 'pool', 'tree', 'palm', 'shrub', 'hedge', 'car', 'fence', 'gate']
 const C = { trim: '#f7f4ee', charcoal: '#2f3033', grey: '#cfcbc4' }
 
-export function buildDetails(b: Building, root: THREE.Group, levelIds: Set<string>, roof = true) {
+export function buildDetails(b: Building, root: THREE.Group, levelIds: Set<string>, roof = true, hideFrom = Infinity) {
   const bb = buildingBounds(b)
   const centre: Pt = [(bb.minX + bb.maxX) / 2, (bb.minY + bb.maxY) / 2]
   const lights: { p: THREE.Vector3; kind: string }[] = root.userData.lights ?? (root.userData.lights = [])
@@ -71,6 +71,7 @@ export function buildDetails(b: Building, root: THREE.Group, levelIds: Set<strin
     if (!levelIds.has(d.level) && !SITE.includes(d.type)) continue
     // Site details measure height from the ground; building details from their level's floor.
     const site = SITE.includes(d.type), e = site ? 0 : levelOf(b, d.level).elevation, z = e + (d.z ?? 0)
+    if (!site && d.z != null && z - (d.type === 'slab' ? d.thickness ?? 0 : 0) > hideFrom - 0.06) continue
     const g = new THREE.Group(); g.name = d.name || `${d.type} ${d.id}`; g.userData.detail = d.id
     switch (d.type) {
       case 'column': {

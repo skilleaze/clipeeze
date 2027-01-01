@@ -118,7 +118,9 @@ export function buildScene(b: Building, opts: BuildOpts = {}) {
   if (opts.roof !== false && b.roof.type !== 'none' && (opts.maxLevel == null || opts.maxLevel >= b.levels.length - 1)) {
     const roof = buildRoof(b); if (roof) root.add(roof)
   }
-  if (b.details?.length) buildDetails(b, root, levelIds, opts.roof !== false)
+  // What stands on the roof (tanks, solar panels, fascia) goes away with it, and is not left floating over a single floor.
+  const roofOff = (opts.roof === false && !opts.ceilings) || (opts.maxLevel != null && opts.maxLevel < b.levels.length - 1)
+  if (b.details?.length) buildDetails(b, root, levelIds, opts.roof !== false, roofOff ? roofBase(b) : Infinity)
   worldUVs(root)
   return { root, solids }
 }
@@ -250,6 +252,12 @@ function buildOpening(b: Building, w: Wall, o: Opening, z0: number) {
     g.add(pivot)
   }
   return g
+}
+
+/** Height where the roof sits: the top of the highest floor's walls. */
+function roofBase(b: Building): number {
+  const top = [...b.levels].sort((x, y) => y.elevation - x.elevation)[0], walls = b.walls.filter(w => w.level === top?.id)
+  return walls.length ? top.elevation + Math.max(...walls.map(w => wallHeight(b, w))) : Infinity
 }
 
 function buildRoof(b: Building) {
